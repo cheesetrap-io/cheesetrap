@@ -52,6 +52,12 @@ func processBatch(ctx context.Context, pool *pgxpool.Pool, limit int, budget tim
 	return processBatchWithContextLimits(ctx, pool, limit, budget, defaultContextCacheLimits())
 }
 
+func inCollectionGap(at time.Time, incidents []db.DetectionSensorGapIncidentsRow) bool {
+	return slices.ContainsFunc(incidents, func(g db.DetectionSensorGapIncidentsRow) bool {
+		return !at.Before(g.StartedAt.Time) && !at.After(g.ObservedThrough.Time)
+	})
+}
+
 func processBatchWithContextLimits(ctx context.Context, pool *pgxpool.Pool, limit int, budget time.Duration, cacheLimits contextCacheLimits) (Progress, error) {
 	if limit < 1 || limit > 1000 {
 		return Progress{}, ErrBatchLimit
@@ -104,9 +110,7 @@ func processBatchWithContextLimits(ctx context.Context, pool *pgxpool.Pool, limi
 			}
 			gaps[row.SensorID] = incidents
 		}
-		if slices.ContainsFunc(incidents, func(g db.DetectionSensorGapIncidentsRow) bool {
-			return !row.IngestedAt.Time.Before(g.StartedAt.Time) && !row.IngestedAt.Time.After(g.ObservedThrough.Time)
-		}) && !slices.Contains(e.QualityFlags, "collection_gap") {
+		if inCollectionGap(row.IngestedAt.Time, incidents) && !slices.Contains(e.QualityFlags, "collection_gap") {
 			e.QualityFlags = append(e.QualityFlags, "collection_gap")
 		}
 		return e, nil

@@ -3,6 +3,7 @@ import datetime as dt
 import importlib.util
 import json
 from pathlib import Path
+import random
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,8 @@ SPEC.loader.exec_module(AUDIT)
 
 TODAY = dt.date(2026, 11, 18)
 PICOMATCH = 'GHSA-fc5q-39xc-vjpf'
+BLOCKING = ('low', 'moderate', 'high', 'critical')
+REPORTED = ('info',) + BLOCKING
 
 
 def advisory(package, ghsa, severity='high'):
@@ -174,6 +177,98 @@ class NpmAuditGateTests(unittest.TestCase):
             (root / 'exceptions.json').write_text(json.dumps({'exceptions': []}))
             self.assertEqual(AUDIT.main(args), 1)
 
+
+def random_ghsa(rng):
+    return 'GHSA-' + '-'.join(''.join(rng.choice('23456789cfghjmpqrvwx') for _ in range(4)) for _ in range(3))
+
+
+def reviewed_dev_only_case(rng):
+    names = [f'pkg{i}' for i in range(rng.randint(1, 6))]
+    vulnerabilities, exceptions = [], []
+    for i, name in enumerate(names):
+        via = []
+        if i == 0 or rng.random() < 0.5:
+            for _ in range(rng.randint(1, 2)):
+                ghsa, severity = random_ghsa(rng), rng.choice(REPORTED)
+                via.append(advisory(name, ghsa, severity))
+                if severity in BLOCKING:
+                    exceptions.append(exception(ghsa, name))
+        via += rng.sample(names[:i], rng.randint(0 if via else 1, i))
+        vulnerabilities.append(vulnerability(name, via, rng.choice(REPORTED)))
+    return report(*vulnerabilities), lock(**{name: True for name in names}), exceptions
+
+
+def break_interpretation(rng, audit_report):
+    entry = rng.choice(list(audit_report['vulnerabilities'].values()))
+    kind = rng.choice(['empty via', 'missing via', 'dangling reference', 'unknown entry severity',
+                       'unknown advisory severity', 'missing nodes', 'self cycle'])
+    if kind == 'empty via':
+        entry['via'] = []
+    elif kind == 'missing via':
+        del entry['via']
+    elif kind == 'dangling reference':
+        entry['via'].append('unreported-' + entry['name'])
+    elif kind == 'unknown entry severity':
+        entry['severity'] = rng.choice(['unknown', 'none', 'HIGH', ''])
+    elif kind == 'unknown advisory severity':
+        entry['via'].append(advisory(entry['name'], random_ghsa(rng), rng.choice(['unknown', 'none', 'HIGH', ''])))
+    elif kind == 'missing nodes':
+        entry['nodes'] = []
+    else:
+        entry['via'] = [entry['name']]
+    return kind
+
+
+class NpmAuditGateProperties(unittest.TestCase):
+    def check(self, prop, cases=300):
+        root = random.randrange(2**32)
+        for i in range(cases):
+            try:
+                prop(random.Random(f'{root}:{i}'))
+            except AssertionError as error:
+                raise AssertionError(f'case {root}:{i}: {error}') from None
+
+    def test_reviewed_dev_only_reports_pass(self):
+        def prop(rng):
+            audit_report, lockfile, exceptions = reviewed_dev_only_case(rng)
+            self.assertEqual(AUDIT.evaluate(audit_report, lockfile, {'exceptions': exceptions}, TODAY), [])
+        self.check(prop)
+
+    def test_any_uninterpretable_entry_fails_closed(self):
+        def prop(rng):
+            audit_report, lockfile, exceptions = reviewed_dev_only_case(rng)
+            kind = break_interpretation(rng, audit_report)
+            with self.assertRaises(ValueError, msg=kind):
+                AUDIT.evaluate(audit_report, lockfile, {'exceptions': exceptions}, TODAY)
+        self.check(prop)
+
+    def test_any_production_copy_of_an_excepted_package_fails(self):
+        def prop(rng):
+            audit_report, lockfile, exceptions = reviewed_dev_only_case(rng)
+            if not exceptions:
+                return
+            package = rng.choice(exceptions)['package']
+            path = rng.choice(['', 'node_modules/app/', 'node_modules/a/node_modules/b/']) + 'node_modules/' + package
+            lockfile['packages'][path] = rng.choice([{'version': '1.0.0'}, {'version': '1.0.0', 'dev': False}])
+            problems = AUDIT.evaluate(audit_report, lockfile, {'exceptions': exceptions}, TODAY)
+            self.assertTrue(any(path in problem for problem in problems), f'{path} passed: {problems}')
+        self.check(prop)
+
+    def test_exactly_the_exit_code_matching_the_report_is_accepted(self):
+        def prop(rng):
+            audit_report, _, _ = reviewed_dev_only_case(rng)
+            vulnerable = any(entry['severity'] in BLOCKING for entry in audit_report['vulnerabilities'].values())
+            accepted = []
+            for code in range(-9, 10):
+                npm = subprocess.CompletedProcess([], code, stdout=json.dumps(audit_report))
+                with mock.patch.object(AUDIT.subprocess, 'run', return_value=npm):
+                    try:
+                        AUDIT.run_npm_audit()
+                        accepted.append(code)
+                    except ValueError:
+                        pass
+            self.assertEqual(accepted, [int(vulnerable)])
+        self.check(prop)
 
 if __name__ == '__main__':
     unittest.main()
