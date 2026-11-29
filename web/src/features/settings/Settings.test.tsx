@@ -195,6 +195,53 @@ describe("Settings", () => {
     );
     expect(network).toHaveBeenCalledOnce();
   });
+  it("marks exactly the invalid fields and focuses the first one, for any combination", async () => {
+    const invalidValues: Record<string, string[]> = {
+      "원본 보관 (일)": ["0", "366", "1.5", "abc"],
+      "원본 한도 (bytes/센서)": ["0", "33554431", "1099511627777"],
+      "이벤트·판정 보관 (일)": ["0", "3651"],
+      "종료 이력 보관 (일)": ["0", "3651", "-1"],
+      "완료 작업 보관 (일)": ["0", "366"],
+      "Reply-To": ["invalid", "a b@example.org", "ops@example"],
+      "시간대": ["Local", "Not/AZone", ""],
+      "초안 집계 주기 (일)": ["0", "32"],
+      "SSH 반복 임계값": ["1", "10001"],
+      "웹 반복 임계값": ["1", "10001"],
+      "웹 경로 수 임계값": ["0", "6"],
+    };
+    const labels = Object.keys(invalidValues);
+    const seed = Math.floor(Math.random() * 2 ** 32);
+    let state = seed;
+    const next = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+    };
+    for (let run = 0; run < 25; run++) {
+      const chosen = labels.filter(() => next() < 0.35);
+      if (!chosen.length) chosen.push(labels[Math.floor(next() * labels.length)]);
+      const network = fetcher(() => json(sample));
+      const view = render(<Settings client={new ApiClient(network)} />);
+      await screen.findByLabelText("Reply-To");
+      for (const label of chosen) {
+        const values = invalidValues[label];
+        fireEvent.change(screen.getByLabelText(label), {
+          target: { value: values[Math.floor(next() * values.length)] },
+        });
+      }
+      save();
+      const context = `seed ${seed}, run ${run}, invalid ${chosen.join(", ")}`;
+      const marked = labels.filter((label) => screen.getByLabelText(label).getAttribute("aria-invalid") === "true");
+      expect(marked, context).toEqual(chosen);
+      expect(document.activeElement, context).toBe(screen.getByLabelText(chosen[0]));
+      const alert = screen.getByRole("alert").textContent!;
+      for (const label of chosen)
+        expect(screen.getByLabelText(label), context).toHaveAccessibleDescription(expect.stringContaining(alert));
+      expect(network, context).toHaveBeenCalledOnce();
+      view.unmount();
+    }
+  });
   it("clears a field's invalid state once its value is corrected", async () => {
     render(<Settings client={new ApiClient(fetcher(() => json(sample)))} />);
     const field = await screen.findByLabelText("초안 집계 주기 (일)");
