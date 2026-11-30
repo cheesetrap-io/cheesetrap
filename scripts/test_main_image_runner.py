@@ -250,6 +250,10 @@ class MergeQueuePolicyTests(unittest.TestCase):
         self.assertEqual(len(rules), len(policy['rules']))
         self.assertTrue({'pull_request', 'merge_queue', 'required_status_checks',
                          'deletion', 'non_fast_forward'} <= rules.keys())
+        review = rules['pull_request']['parameters']
+        self.assertEqual(review['required_approving_review_count'], 1)
+        self.assertTrue(review['require_last_push_approval'])
+        self.assertTrue(review['dismiss_stale_reviews_on_push'])
         queue = rules['merge_queue']['parameters']
         self.assertEqual(queue['grouping_strategy'], 'ALLGREEN')
         self.assertEqual(queue['max_entries_to_build'], 1)
@@ -378,7 +382,7 @@ class QemuWorkflowTests(unittest.TestCase):
         cases.append((dict.fromkeys(successful, 'skipped'), False))
         for overrides, accepted in cases:
             with self.subTest(overrides=overrides):
-                result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=5,
+                result = subprocess.run(['bash', '--norc', '-c', script], capture_output=True, text=True, timeout=5,
                                         env=dict(PATH=os.environ['PATH'], **(successful | overrides)))
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
                 self.assertNotIn('private-runtime-canary', result.stdout + result.stderr)
@@ -524,7 +528,7 @@ class QemuWorkflowTests(unittest.TestCase):
                              {'FAKE_HOST_ARCH': 'aarch64'}, {'FAKE_DAEMON': 'linux/arm64'},
                              {'FAKE_DOCKER_EXIT': '1'}):
                 with self.subTest(override=override):
-                    result = subprocess.run(['bash', '-c', script], env=dict(environment, **override),
+                    result = subprocess.run(['bash', '--norc', '-c', script], env=dict(environment, **override),
                                             capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode == 0, not override, result.stderr)
 
