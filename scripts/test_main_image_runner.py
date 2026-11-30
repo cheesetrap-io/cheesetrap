@@ -382,7 +382,7 @@ class QemuWorkflowTests(unittest.TestCase):
         cases.append((dict.fromkeys(successful, 'skipped'), False))
         for overrides, accepted in cases:
             with self.subTest(overrides=overrides):
-                result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=5,
+                result = subprocess.run(['bash', '--norc', '-c', script], capture_output=True, text=True, timeout=5,
                                         env=dict(PATH=os.environ['PATH'], **(successful | overrides)))
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
                 self.assertNotIn('private-runtime-canary', result.stdout + result.stderr)
@@ -528,7 +528,7 @@ class QemuWorkflowTests(unittest.TestCase):
                              {'FAKE_HOST_ARCH': 'aarch64'}, {'FAKE_DAEMON': 'linux/arm64'},
                              {'FAKE_DOCKER_EXIT': '1'}):
                 with self.subTest(override=override):
-                    result = subprocess.run(['bash', '-c', script], env=dict(environment, **override),
+                    result = subprocess.run(['bash', '--norc', '-c', script], env=dict(environment, **override),
                                             capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode == 0, not override, result.stderr)
 
