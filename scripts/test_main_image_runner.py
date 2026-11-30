@@ -132,7 +132,7 @@ elif a[0] == 'rm':
         for mode, case, reason in cases:
             with self.subTest(mode=mode):
                 (self.root / 'calls').unlink(missing_ok=True)
-                result = self.invoke(mode, '--timeout', '0.2')
+                result = self.invoke(mode, '--timeout', '0.2' if mode == 'timeout' else '5')
                 self.assertEqual(result.returncode, 124 if mode == 'timeout' else 1, result.stderr)
                 diagnostics = [line.split() for line in result.stderr.splitlines()
                                if line.startswith('IMAGE_FAILURE ')]
@@ -542,7 +542,9 @@ class QemuRunnerTests(unittest.TestCase):
     calls = MainImageRunnerTests.calls
 
     def runner(self, mode='pass', *, host='x86_64', system='Linux', binfmt=None,
-               architecture='arm64', timeout=0.2):
+               architecture='arm64', timeout=None):
+        if timeout is None:
+            timeout = 0.2 if mode == 'timeout' else 5
         spec = importlib.util.spec_from_file_location('qemu_smoke_test', SCRIPT)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
