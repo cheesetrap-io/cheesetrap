@@ -250,6 +250,10 @@ class MergeQueuePolicyTests(unittest.TestCase):
         self.assertEqual(len(rules), len(policy['rules']))
         self.assertTrue({'pull_request', 'merge_queue', 'required_status_checks',
                          'deletion', 'non_fast_forward'} <= rules.keys())
+        review = rules['pull_request']['parameters']
+        self.assertEqual(review['required_approving_review_count'], 1)
+        self.assertTrue(review['require_last_push_approval'])
+        self.assertTrue(review['dismiss_stale_reviews_on_push'])
         queue = rules['merge_queue']['parameters']
         self.assertEqual(queue['grouping_strategy'], 'ALLGREEN')
         self.assertEqual(queue['max_entries_to_build'], 1)
