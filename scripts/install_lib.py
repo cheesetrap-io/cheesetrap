@@ -17,6 +17,7 @@ import uuid
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+BUNDLED_DB_ROOT_REQUIRED = 'Bundled PostgreSQL setup requires root. Run scripts/install-prepare.py with sudo.'
 
 
 def canonical_api_origin(value):
@@ -163,6 +164,9 @@ def write(path, data, mode=0o600, uid=None):
 
 def prepare(c, out):
     validate(c)
+    db=c.get('database')
+    if not db and os.geteuid()!=0:
+        raise PermissionError(BUNDLED_DB_ROOT_REQUIRED)
     out=Path(out).absolute()
     if out.exists(): raise ValueError('output_exists_refusing_identity_or_password_replacement')
     if not re.fullmatch(r'/[A-Za-z0-9_./-]+',str(out)) or '..' in out.parts:
@@ -181,7 +185,6 @@ def prepare(c, out):
     write(out/'logs/cowrie/cowrie.json','',0o644,uid=999)
     write(out/'logs/web/events.jsonl','',0o644,uid=65534)
     passwords={role:secrets.token_hex(32) for role in ('migration','api','collector','worker')}
-    db=c.get('database')
     endpoint=f"{db['host']}:{db['port']}" if db else 'postgres:5432'
     tls='sslmode=verify-full&sslrootcert=/run/secrets/database-ca.pem' if db else 'sslmode=disable'
     for role,password in passwords.items():

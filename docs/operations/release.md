@@ -74,7 +74,7 @@ Passing does not establish that container OS or Python packages have no vulnerab
 
 ## Tools and inputs
 
-`deploy/toolchain.lock.json` pins Go 1.27.4, Node 22.23.1, npm 10.9.8, sqlc 1.31.1,
+`deploy/toolchain.lock.json` pins Go 1.27.5, Node 22.23.1, npm 10.9.8, sqlc 1.31.1,
 and Orval 8.46.0. `GOTOOLCHAIN=local` prevents automatic Go version changes.
 Node matches `.nvmrc`. Python 3 standard library, Docker Compose, and BuildKit are
 also required. Record host tools and OS. This is not a fully hermetic build.
@@ -99,7 +99,7 @@ git clone --no-local "$SOURCE_REPOSITORY" cheesetrap-release
 cd cheesetrap-release
 git checkout --detach "$RELEASE_REVISION"
 export GOTOOLCHAIN=local GOENV=off GOWORK=off
-test "$(go env GOVERSION)" = go1.27.4
+test "$(go env GOVERSION)" = go1.27.5
 test "$(node --version)" = v22.23.1
 test "$(npm --version)" = 10.9.8
 scripts/release-check.sh --metadata-only
@@ -275,5 +275,10 @@ FoxIO terms and upstream image redistribution obligations.
 
 Apply the [installation](install.md), [retention](retention.md),
 [backup and restore](backup-restore.md), and [upgrade](upgrade.md) guides.
+For a bundled PostgreSQL upgrade to this release, stop PostgreSQL with Compose
+and run `sudo -n chown -R 999:999` on the actual mountpoint of the existing
+`<project>_postgres-data` volume once. Follow the
+[volume ownership step](install.md#set-bundled-postgresql-volume-ownership-once)
+before applying migrations.
 Review restored drafts and evidence. This binary sends no email. Never run an old
 worker alongside it.
