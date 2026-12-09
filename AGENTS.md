@@ -22,9 +22,9 @@ changing their area. Subdirectory instructions refine these shared boundaries.
 | --- | --- |
 | Go, `cmd/`, `internal/`, `migrations/`, `api/`, Go tests | [Backend](internal/AGENTS.md) |
 | `web/`, UI styles, behavior, browser tests | [Frontend](web/AGENTS.md) |
-| Product scope and design, when changing scope or design decisions | [Product plan](docs/cheesetrap-product-plan.md), `docs/decisions/` |
+| Product scope and design, when changing scope or design decisions | `docs/decisions/` |
 | Install, retention, restore, release | Relevant `docs/operations/` guide, [security boundary](SECURITY.md) |
-| Dependencies, contributions, public release | [Contributing](CONTRIBUTING.md), [release](docs/operations/release.md) |
+| Dependencies, public release | [release](docs/operations/release.md) |
 
 Use the [documentation map](docs/README.md) to locate other docs when needed.
 Historical plans and verification records apply to their recorded revision, not
@@ -44,7 +44,7 @@ current completion. Tool versions come from `go.mod`, `.nvmrc`, and
 Choose tests for changed behavior. Broaden checks for shared contracts or changes
 across areas. Do not repeat passing checks without new evidence or require full
 acceptance for a small documentation edit. For docs, check paths, commands, and
-content. Follow separate release gates in the contribution and release guides.
+content. Follow separate release gates in the release guide.
 
 Lead with the result. Distinguish verified behavior from checks not run and explain
 why. Local tests do not establish real Linux isolation or load capacity. Number

@@ -39,5 +39,5 @@ stack for integration tests. Red requires the intended assertion failure,
 not an environment or compilation failure.
 
 For sensor or Python runner changes, select relevant tests and run
-`python3 -B scripts/test-python.py regression`. Follow the contribution guide
+`python3 -B scripts/test-python.py regression`. Follow the [release guide](../docs/operations/release.md)
 for separate image, network, and full automated acceptance checks.

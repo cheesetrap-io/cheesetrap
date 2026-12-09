@@ -1,77 +1,75 @@
-# Requirements and reference deployments
+# 요구 사항과 기준 배포
 
-## Requirements
+## 요구 사항
 
-| Component | Requirement |
+| 구성 요소 | 조건 |
 | --- | --- |
-| Host OS | Linux with host firewall access |
-| Container runtime | Docker Engine 28 or later and the Docker Compose plugin |
-| Docker firewall | iptables backend. Native Docker nftables backend, direct routing, and disabled firewall support are unsupported. |
-| Host guard | nftables `inet` and `bridge` filtering. Compose network separation alone does not enforce isolation. |
-| Sensor network | Public IPv4. IPv6 sensors are unsupported. |
-| Installation tools | Python 3, iptables, OpenSSL, sudo with non-interactive authorization, and management SSH access |
+| 호스트 OS | 호스트 방화벽 제어가 가능한 Linux |
+| 컨테이너 런타임 | Docker Engine 28 이상, Docker Compose 플러그인 |
+| Docker 방화벽 | `iptables` 백엔드. Docker 네이티브 nftables 백엔드, 직접 라우팅, 방화벽 비활성화 환경은 지원하지 않습니다. |
+| 호스트 가드 | nftables `inet`·`bridge` 필터링. Compose 네트워크 분리만으로는 격리가 강제되지 않습니다. |
+| 센서 네트워크 | 공인 IPv4. IPv6 센서는 지원하지 않습니다. |
+| 설치 도구 | Python 3, `iptables`, OpenSSL, 비대화형 인증이 가능한 `sudo`, 관리용 SSH 접속 |
 
-These requirements are independent of a cloud provider. Container resource limits
-and the installer's free-space check are not minimum host specifications.
-The [installation guide](install.md) defines the guard, secrets, and startup order.
-The [retention guide](retention.md) defines capacity planning and protected data.
+이 요구 사항은 특정 클라우드 제공자에 종속되지 않습니다. 컨테이너 리소스 제한이나
+설치 스크립트의 여유 공간 검사는 최소 호스트 사양이 아닙니다. 호스트 가드, 시크릿,
+시작 순서는 [설치 가이드](install.md)를, 용량 산정과 보호 데이터 기준은
+[보관 가이드](retention.md)를 참고하세요.
 
-## Tested environments
+## 검증된 환경
 
-| OS and architecture | Docker backend | Meaning |
+| OS·아키텍처 | Docker 백엔드 | 의미 |
 | --- | --- | --- |
-| Ubuntu 24.04, native ARM64 | iptables | Recorded reference environment. No minimum-size or general throughput guarantee. |
+| Ubuntu 24.04, 네이티브 ARM64 | `iptables` | 기록된 기준 환경입니다. 최소 사양이나 일반 처리량 보장이 아닙니다. |
 
-## Network load balancer example
+## 네트워크 로드밸런서 예시
 
-This reference uses an Oracle Cloud Network Load Balancer in front of an ARM64
-host. Provider identifiers and address allocation are example-specific, not
-installation requirements. Use [the NLB config](../../deploy/config.nlb.example.yaml)
-when external ports differ from host-published ports. `public_ip` is the NLB's
-public IPv4. `sensor_ports` are the host-published ports. Optional `load_balancer`
-requires all three fields together. Omitting it preserves the existing guard behavior.
+이 예시는 ARM64 호스트 앞단에 Oracle Cloud Network Load Balancer(NLB)를 둔 구성입니다.
+제공자 식별자와 주소 할당은 예시일 뿐 설치 필수 조건이 아닙니다. 외부 포트와 호스트
+게시 포트가 다르면 [NLB 설정 예시](../../deploy/config.nlb.example.yaml)를 사용하세요.
+`public_ip`에는 NLB의 공인 IPv4를, `sensor_ports`에는 호스트 게시 포트를 넣습니다.
+선택 항목인 `load_balancer`를 쓰려면 아래 세 필드를 모두 지정해야 하며, 생략하면
+기본 호스트 가드 동작을 유지합니다.
 
-| Field | Meaning |
+| 필드 | 의미 |
 | --- | --- |
-| `backend_ip` | RFC1918 private IPv4 for sensor publication. It must not overlap the sensor Docker subnet. |
-| `public_ports` | External SSH, HTTP, and HTTPS ports recorded as evidence destinations. |
-| `health_check_cidrs` | Provider-verified health-check source IPv4 `/32` entries. At most eight. Duplicates and broader CIDRs are rejected. Start empty if addresses are not yet known. |
+| `backend_ip` | 센서 게시에 쓸 RFC1918 사설 IPv4. 센서 Docker 서브넷과 겹치지 않아야 합니다. |
+| `public_ports` | 증거의 목적지로 기록할 외부 SSH·HTTP·HTTPS 포트. |
+| `health_check_cidrs` | 제공자가 확인한 헬스 체크 출발지 IPv4 `/32` 목록(최대 8개). 중복이나 더 넓은 CIDR은 거부됩니다. 주소를 아직 모르면 빈 목록으로 시작하세요. |
 
-The example maps NLB ports `22/80/443` to a secondary host private IP on
-`2222/18080/18443`, then to sensor ports `2222/8080/8443`. Decoy SSH never uses
-host port 22 here, so management SSH can stay on host port 22. Reach it through your
-management SSH path, for example a VPN.
-The NLB uses TCP listeners with **Preserve source IP** enabled,
-source/destination preservation disabled, and PROXY protocol disabled.
-HTTPS stays TCP so the sensor terminates TLS. The backend uses the host's private-IP
-identifier. Confirm permissions, provider support, and source preservation in the target
-environment. See the [Oracle backend API](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/network_load_balancer/models/oci.network_load_balancer.models.CreateBackendDetails.html).
+이 예시는 NLB 포트 `22/80/443`을 호스트의 보조 사설 IP `2222/18080/18443`으로 넘긴
+뒤 센서 포트 `2222/8080/8443`에 연결합니다. 디코이 SSH가 호스트 22번 포트를 쓰지
+않으므로 관리용 SSH는 22번 포트에 그대로 두고 VPN 같은 관리 경로로 접속할 수 있습니다.
+NLB는 TCP 리스너에서 **출발지 IP 보존(Preserve source IP)**을 켜고, 출발지/목적지
+보존과 PROXY 프로토콜은 끕니다. HTTPS도 TCP로 통과시켜 센서가 TLS를 직접 종료하게
+합니다. 백엔드는 호스트의 사설 IP 식별자를 사용합니다. 권한, 제공자 지원 여부, 출발지
+보존 동작은 대상 환경에서 직접 확인하세요. 자세한 내용은
+[Oracle 백엔드 API](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/network_load_balancer/models/oci.network_load_balancer.models.CreateBackendDetails.html)를
+참고합니다.
 
-The secondary private IP has no public IP. Provider allocation, OS address
-registration, and boot persistence are outside the installer. The guard rejects
-sensor-port traffic to other local host addresses. API, DB, management SSH, and
-sensor egress boundaries remain. This destination restriction also affects any
-existing deployment using the same port on another address. Check before handing
-over ports.
+보조 사설 IP에는 공인 IP를 붙이지 않습니다. 제공자 IP 할당, OS 주소 등록, 재부팅 시
+유지 설정은 설치 스크립트 범위 밖입니다. 호스트 가드는 다른 로컬 호스트 주소로 들어오는
+센서 포트 트래픽을 거부하며 API, DB, 관리용 SSH, 센서 아웃바운드 경계도 그대로
+유지합니다. 이 목적지 제한은 같은 포트를 다른 주소에서 쓰는 기존 배포에도 영향을 주므로
+포트 이관 전에 확인하세요.
 
-With source preservation, backend rules allow original client CIDRs rather than
-the NLB address. Initially restrict both NLB and backend network security groups
-to the test client's `/32`. On the backend, allow verified NLB private health-check
-IPs as `/32` entries only on required sensor ports. A public NLB uses its private
-IP for health checks. See the [Oracle description](https://docs.oracle.com/en-us/iaas/Content/ContEng/Tasks/contengconfiguringloadbalancersnetworkloadbalancers-subtopic.htm).
-Compare successful checks with sensor connection records to verify the source.
-The `single_client` host guard applies these same exceptions. Inspect any separate
-live or persistent host rules left by earlier deployments. The installer does
-not alter existing chains or provider rules. Changes to health-check addresses
-require the same stop and guard reapplication procedure as other policy changes.
+출발지 IP가 보존되면 백엔드 규칙에는 NLB 주소가 아니라 원본 클라이언트 CIDR을 허용해야
+합니다. 초기에는 NLB와 백엔드 네트워크 보안 그룹 모두 테스트 클라이언트의 `/32`로만
+제한하고, 백엔드에는 검증된 NLB 사설 헬스 체크 IP를 필요한 센서 포트에만 `/32`로
+허용하세요. 공인 NLB는 헬스 체크에 자신의 사설 IP를 씁니다([Oracle 설명](https://docs.oracle.com/en-us/iaas/Content/ContEng/Tasks/contengconfiguringloadbalancersnetworkloadbalancers-subtopic.htm)).
+헬스 체크 성공 기록과 센서 연결 기록을 대조해 출발지를 검증하세요. `single_client`
+호스트 가드도 동일한 예외를 적용합니다. 이전 배포가 남긴 라이브·영구 호스트 규칙이
+있는지 확인하세요. 설치 스크립트는 기존 체인이나 제공자 규칙을 건드리지 않으며, 헬스
+체크 주소를 바꿀 때도 다른 정책 변경과 마찬가지로 중지 후 호스트 가드를 다시 적용해야
+합니다.
 
-Start health checks with payload-free TCP connections. They prove a listener is
-open, not valid SSH, HTTP, or TLS input. Cowrie can log these connections. SSH
-repeat detection counts failed logins, but retention must include health-check
-raw-log growth. Test the VIP from a separate authorized client, not the backend itself.
+헬스 체크는 페이로드 없는 TCP 연결로 시작하세요. 이는 리스너가 열려 있는지만 확인할 뿐
+유효한 SSH·HTTP·TLS 입력을 검증하지 않습니다. Cowrie가 이 연결을 기록할 수 있습니다.
+SSH 반복 탐지는 로그인 실패를 세지만, 보관 용량 계산에는 헬스 체크로 늘어나는 원본
+로그 크기도 반영해야 합니다. VIP 테스트는 백엔드 호스트 자체가 아니라 별도의 인가된
+클라이언트에서 수행하세요.
 
-Before production use, verify external destination IP and ports, original source
-IP preservation, blocked direct access through the host's public IP, and sensor
-isolation. Verify a new connection through your management SSH path, for example
-a VPN. Preserve test identities and raw files. Prepare production with new UUIDs. Retention, backup, and monitoring gates
-apply with or without an NLB.
+운영 전환 전에는 외부 목적지 IP·포트, 원본 출발지 IP 보존, 호스트 공인 IP 직접 접근
+차단, 센서 격리를 확인하세요. VPN 등 관리용 SSH 경로로 새 연결이 열리는지도 함께
+확인합니다. 테스트 식별자와 원본 파일은 그대로 보존하고, 운영 환경은 새 UUID로
+준비합니다. 보관, 백업, 모니터링 기준은 NLB 사용 여부와 관계없이 동일하게 적용됩니다.

@@ -1,99 +1,94 @@
-# ADR 0001: Use Cowrie and patched OpenCanary
+# ADR 0001: Cowrie와 패치된 OpenCanary 사용
 
-Date 2026-10-18. Accepted. This decision selects observation engines for the Go
-application's SSH, HTTP, and HTTPS sensors. Historical acceptance applies to its
-recorded revision. Current operations follow the [installation guide](../operations/install.md).
+결정일: 2026-10-18 · 상태: 채택. Go 애플리케이션의 SSH·HTTP·HTTPS 센서로 사용할
+관측 엔진을 정합니다. 과거 수용 검증 결과는 당시 기록된 리비전에만 적용되며, 현재
+운영 절차는 [설치 가이드](../operations/install.md)를 따릅니다.
 
-## Decision
+## 결정
 
-Use the restricted shell backend of Cowrie 3.1.2 for SSH and OpenCanary 0.9.10 with
-Twisted 26.4.0 and request-evidence extensions for HTTP and HTTPS. Keep engines in
-separate containers. The Go collector reads JSON Lines read-only and normalizes
-records to common events. The product backend remains Go with a TypeScript UI.
+SSH에는 Cowrie 3.1.2의 제한된 셸 백엔드를, HTTP·HTTPS에는 Twisted 26.4.0과 요청 증거
+확장을 적용한 OpenCanary 0.9.10을 사용합니다. 각 엔진은 별도 컨테이너로 분리합니다.
+Go 수집기는 JSON Lines를 읽기 전용으로 읽어 공통 이벤트로 정규화하며, 백엔드는 Go,
+UI는 TypeScript를 유지합니다.
 
-The engine acceptance environment was Linux ARM64 with public IPv4. That evidence
-does not establish AMD64 runtime or IPv6 support. Engine versions, source commits,
-official image digests, and extension hashes are pinned in
-[images.lock](../../sensors/images.lock).
+엔진 수용 검증은 공인 IPv4가 할당된 Linux ARM64 환경에서 수행했습니다. 이 결과는
+AMD64 런타임이나 IPv6 지원을 증명하지 않습니다. 엔진 버전, 소스 커밋, 공식 이미지
+다이제스트, 확장 해시는 [images.lock](../../sensors/images.lock)에 고정되어 있습니다.
 
-| Role | Pinned input | Log contract |
+| 역할 | 고정 입력 | 로그 계약 |
 | --- | --- | --- |
-| SSH | Cowrie 3.1.2, source `56b2abb3b02fcb53980334f77daa0fe570f5e4be` | `var/log/cowrie/cowrie.json`, connection, authentication, session, and command JSONL |
-| HTTP and HTTPS | OpenCanary 0.9.10, source `fb12e4fefbdb1b9acd1e5561a2614f827ab639ff`, Twisted 26.4.0 | Extended `/var/tmp/events.jsonl`, socket peer, method, URI, headers, body, limits, and unavailable-data reasons |
-| Normalization | Go `internal/ingestion` | Schema 1, masking, quality, and trust boundaries in the [manifest](../../testdata/engines/manifest.json) |
+| SSH | Cowrie 3.1.2, 소스 `56b2abb3b02fcb53980334f77daa0fe570f5e4be` | `var/log/cowrie/cowrie.json` (연결·인증·세션·명령 JSONL) |
+| HTTP·HTTPS | OpenCanary 0.9.10, 소스 `fb12e4fefbdb1b9acd1e5561a2614f827ab639ff`, Twisted 26.4.0 | 확장된 `/var/tmp/events.jsonl` (소켓 피어·메서드·URI·헤더·본문·제한·미수집 사유) |
+| 정규화 | Go `internal/ingestion` | 스키마 1, 마스킹·품질·신뢰 경계([manifest](../../testdata/engines/manifest.json)) |
 
-Cowrie's official image digest is
-`sha256:019726c8deef20729162cda492d9385917b579c9ace6368e47e7566cd2491ba1`.
-OpenCanary's base digest is
-`sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1`.
-The historically tested derived ARM64 web image ID was
-`sha256:71f370e058f7fdf7f9773a8b05aa76ec73c735d881a294998ffa56cc27a0b965`.
-That local image ID is not a public registry manifest digest.
+Cowrie 공식 이미지 다이제스트는
+`sha256:019726c8deef20729162cda492d9385917b579c9ace6368e47e7566cd2491ba1`,
+OpenCanary 베이스 다이제스트는
+`sha256:4e51338e3b6e349652b0604be656d9b8fc1cde2cd40409b2e956f1da3eb673a1`입니다.
+과거 검증에 사용한 파생 ARM64 웹 이미지 ID는
+`sha256:71f370e058f7fdf7f9773a8b05aa76ec73c735d881a294998ffa56cc27a0b965`이며,
+이는 로컬 이미지 ID이지 공개 레지스트리 매니페스트 다이제스트가 아닙니다.
 
-## Rationale and alternatives
+## 근거와 대안
 
-Cowrie preserved connection, failed authentication, emulated-command sessions, and
-original peers in public SSH acceptance. Restricted download, SFTP, forwarding,
-and proxy configuration defined the initial defaults. The command registry loads
-only the verified `base` commands. New emulated commands require fresh network
-and file-handling verification.
+Cowrie는 공인 SSH 수용 검증에서 연결, 인증 실패, 에뮬레이션 명령 세션, 원본 피어
+정보를 온전히 보존했습니다. 다운로드·SFTP·포워딩·프록시를 제한하는 설정을 기본값으로
+삼았고, 명령 레지스트리는 검증된 `base` 명령만 적재합니다. 새 에뮬레이션 명령을
+추가하려면 네트워크와 파일 처리 검증을 다시 거쳐야 합니다.
 
-Unmodified OpenCanary lacked evidence required by 38 HTTP and HTTPS cases.
-Arbitrary paths, queries, bodies, malformed and interrupted requests had gaps,
-and default access logs copied secret queries. Post-processing cannot recover
-unrecorded data, so it was rejected.
+순정 OpenCanary는 HTTP·HTTPS 38개 검증 케이스에 필요한 증거를 남기지 못했습니다.
+임의 경로·쿼리·본문, 잘못된 요청, 중단된 요청에서 누락이 발생했고 기본 액세스 로그는
+민감한 쿼리를 그대로 복사했습니다. 기록되지 않은 데이터는 후처리로 복구할 수 없어
+제외했습니다.
 
-The extension records evidence at existing Twisted parser boundaries and met the
-same cases. It avoids a separate HTTP parser or new Go honeypot. Python engine
-runtime and small logging extensions remain separate from the Go backend.
-Further engine comparisons are unnecessary while required behavior holds.
-Reconsider the choice if an update breaks it.
+요청 증거 확장은 기존 Twisted 파서 경계에서 증거를 기록해 동일한 38개 케이스를
+충족합니다. 별도의 HTTP 파서나 새 Go 허니팟을 만들 필요가 없고, Python 엔진 런타임과
+작은 로깅 확장을 Go 백엔드와 분리된 상태로 유지할 수 있습니다. 필수 동작이 유지되는
+한 추가 엔진 비교는 불필요하며, 업데이트로 동작이 깨질 때만 다시 검토합니다.
 
-## Deployment, log, and collection contracts
+## 배포·로그·수집 계약
 
-- Sensors use a separate bridge from management and never host networking. Block new connections to DB, API, host management, metadata, callbacks, SMTP, and same-bridge peers. Allow responses to incoming connections only. Docker network declarations alone do not enforce this.
-- Cowrie uses UID/GID 999 and web uses 65534, a read-only rootfs, all capabilities dropped, no-new-privileges, 0.5 CPU, 256 MiB, and 128 PIDs. A 4 MiB tmpfs over Cowrie `etc` covers its anonymous writable volume. Sensors write only log and state volumes. Never mount the Docker socket or SMTP or cloud credentials.
-- Only transport fields establish the source. Verified deployment mappings supply public destinations. Request Host, Forwarded, XFF, and JSON fields cannot change trusted source or test status.
-- Limits are 256 KiB per record, 16 KiB body, 8 KiB URI, and 16 KiB total headers. Raw size differs from masked string length. Record missing data, truncation, and parser limits as quality. Insufficient evidence cannot support operations that require it.
-- The DB commit assigns `event_id`, `ingestion_seq`, and `ingested_at`. Engine time is `observed_at`. The collector assigns generation and byte position. Cowrie `eventid` is an event type. Raw hashes detect changes.
-- Restrict permissions and retention for engine logs that can contain credentials. UI and reports use masked common events. Cowrie commands with quotes or backslashes mark masking limits and hold affected evidence, which can also exclude harmless commands.
+- 센서는 관리망과 분리된 브리지를 쓰며 호스트 네트워크는 사용하지 않습니다. DB, API, 호스트 관리, 메타데이터, 콜백, SMTP, 동일 브리지 피어로 향하는 새 연결을 차단하고 들어온 연결에 대한 응답만 허용합니다. Docker 네트워크 선언만으로는 이 경계가 강제되지 않습니다.
+- Cowrie는 UID/GID 999, 웹 센서는 65534로 실행하며 읽기 전용 루트 파일시스템, 모든 capability 제거, `no-new-privileges`, 0.5 CPU, 256 MiB, 128 PIDs 제한을 둡니다. Cowrie `etc` 위의 4 MiB tmpfs가 익명 쓰기 볼륨을 덮습니다. 센서는 로그와 상태 볼륨에만 기록하며, Docker 소켓이나 SMTP·클라우드 자격 증명은 마운트하지 않습니다.
+- 출발지는 전송 계층 필드로만 판단하고, 공인 목적지는 검증된 배포 매핑에서 가져옵니다. 요청의 `Host`, `Forwarded`, `XFF`, JSON 필드는 신뢰할 수 있는 출발지나 테스트 상태를 바꿀 수 없습니다.
+- 크기 제한은 레코드당 256 KiB, 본문 16 KiB, URI 8 KiB, 전체 헤더 16 KiB입니다. 원본 크기와 마스킹 후 문자열 길이는 다를 수 있습니다. 데이터 누락, 잘림, 파서 제한은 품질 정보로 기록하며, 증거가 불충분하면 증거가 필요한 작업을 진행할 수 없습니다.
+- `event_id`, `ingestion_seq`, `ingested_at`은 DB 커밋 시점에 부여됩니다. 엔진 시각은 `observed_at`이며, 수집기는 세대(generation)와 바이트 위치를 기록합니다. Cowrie의 `eventid`는 이벤트 유형을 뜻하고, 원본 해시로 변조 여부를 감지합니다.
+- 자격 증명이 섞일 수 있는 엔진 로그는 권한과 보관 기간을 제한합니다. UI와 보고서에는 마스킹된 공통 이벤트만 사용합니다. 따옴표나 백슬래시가 포함된 Cowrie 명령은 마스킹 한계로 표시해 해당 증거를 보류하며, 이 과정에서 무해한 명령도 제외될 수 있습니다.
 
-## Rename rotation and reopen
+## 이름 변경 로테이션과 재오픈
 
-Cowrie uses its own daily rename and reopen with `logtype=rotating`. External
-active-file rename or an assumed SIGHUP reopen is not its contract. Web logging
-opens and closes the file per event, so the next event recreates an externally
-renamed active path. Copytruncate is excluded.
+Cowrie는 `logtype=rotating`으로 자체 일일 이름 변경과 재오픈을 수행합니다. 외부에서
+활성 파일 이름을 바꾸거나 `SIGHUP` 재오픈을 가정하는 방식은 계약 범위가 아닙니다.
+웹 로깅은 이벤트마다 파일을 열고 닫으므로, 활성 경로 이름을 외부에서 바꾸면 다음
+이벤트가 새 파일을 만듭니다. `copytruncate`는 제외합니다.
 
-The collector tracks generations and offsets rather than filenames alone and
-finishes renamed files. Date collisions, truncation, inode reuse, partial lines,
-deletion before collection, interruption, and atomic DB commits need collector
-verification. Logger-component acceptance alone does not prove lossless collection.
-Current size and time enforcement is specified in [retention](../operations/retention.md).
+수집기는 파일명만이 아니라 세대와 오프셋을 추적해 이름이 바뀐 파일도 끝까지 읽습니다.
+날짜 충돌, 파일 잘림, inode 재사용, 불완전한 줄, 수집 전 삭제, 중단, 원자적 DB 커밋은
+수집기 차원에서 검증해야 합니다. 로거 단위 검증만으로 무손실 수집이 보장되지 않으며,
+현재 크기·기간 강제 정책은 [보관 가이드](../operations/retention.md)에 따릅니다.
 
-## Patch and update procedure
+## 패치 및 업데이트 절차
 
-The [Dockerfile](../../sensors/web/Dockerfile) starts from a pinned official
-image. [apply_patch.py](../../sensors/web/apply_patch.py) first checks original
-HTTP and HTTPS module SHA-256 values. The [constructor patch](../../sensors/web/patches/request-evidence.patch)
-changes only two Site constructors. [request_evidence.py](../../sensors/web/request_evidence.py)
-uses the existing parser for bounded input and suppresses duplicate raw content in
-web and access logs. Other OpenCanary services stay disabled.
+[Dockerfile](../../sensors/web/Dockerfile)은 고정된 공식 이미지에서 시작합니다.
+[apply_patch.py](../../sensors/web/apply_patch.py)는 먼저 원본 HTTP·HTTPS 모듈의
+SHA-256을 검증하고, [생성자 패치](../../sensors/web/patches/request-evidence.patch)는
+두 Site 생성자만 수정합니다. [request_evidence.py](../../sensors/web/request_evidence.py)는
+기존 파서로 제한된 입력을 기록하며 웹·액세스 로그의 중복 원본 기록을 억제합니다.
+나머지 OpenCanary 서비스는 비활성화 상태를 유지합니다.
 
-1. Review upstream and Twisted code, licenses, notices, and changed defaults.
-   Never bypass hash failure or use fuzzy patches.
-2. Record new original and patched module hashes, image ID, and build inputs.
-   Distinguish local IDs from registry digests. Preserve successful fixtures until
-   actual evidence exists for the new version.
-3. Run Python boundary and parser tests, rotation probes, and Go masking and fixture
-   checks. Repeat the same base-versus-patched input cases and public-peer isolation
-   acceptance. Repeat Cowrie acceptance if its version or command scope changes.
-4. Record required failures as `NO_GO` and unavailable environments as `BLOCKED`.
-   Do not release a failed version. Return to the last verified version and update
-   evidence provenance, samples, and this decision together.
+1. 업스트림 및 Twisted 코드, 라이선스, 고지 사항, 변경된 기본값을 검토합니다. 해시
+   불일치를 우회하거나 퍼지(fuzzy) 패치를 쓰지 마세요.
+2. 새 원본·패치 모듈 해시, 이미지 ID, 빌드 입력을 기록합니다. 로컬 ID와 레지스트리
+   다이제스트를 구분하고, 새 버전의 실제 증거가 확보될 때까지 기존 성공 픽스처를
+   보존합니다.
+3. Python 경계·파서 테스트, 로테이션 프로브, Go 마스킹·픽스처 검증을 실행합니다.
+   동일한 베이스 대 패치 입력 케이스와 공인 피어 격리 수용 검증을 반복하고, Cowrie
+   버전이나 명령 범위가 바뀌면 Cowrie 수용 검증도 다시 수행합니다.
+4. 필수 실패는 `NO_GO`, 환경 미확보는 `BLOCKED`로 기록합니다. 실패한 버전은 릴리스하지
+   않고 마지막 검증 버전으로 되돌린 뒤 증거 출처, 샘플, 이 결정을 함께 갱신합니다.
 
-There are no runtime automatic updates, floating `latest`, or arbitrary in-process
-plugins. Separate engine distribution does not replace license review. Current
-licensing and dependency obligations are in [third-party notices](../../THIRD_PARTY_NOTICES.md).
-Engine acceptance alone does not authorize continuous public operation or abuse
-report delivery. The current product is [draft-only](0003-report-drafts-only.md).
+런타임 자동 업데이트, 유동적인 `latest` 태그, 임의 인프로세스 플러그인은 허용하지
+않습니다. 엔진을 따로 배포하더라도 라이선스 검토는 생략할 수 없으며, 현재 라이선스·의존성
+의무는 [서드파티 고지](../../THIRD_PARTY_NOTICES.md)에 정리되어 있습니다. 엔진 수용
+검증만으로 상시 공개 운영이나 침해 신고 발송이 허가되지 않으며, 현재 제품은
+[신고 초안 전용](0003-report-drafts-only.md)으로 동작합니다.

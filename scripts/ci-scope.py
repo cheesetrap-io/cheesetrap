@@ -32,7 +32,7 @@ def scope(event, base, head, root=ROOT, fetch_missing=False):
         if not diff: return 'full', 'empty_diff'
         paths = [path.decode('utf-8') for path in diff.rstrip(b'\0').split(b'\0')]
         for path in paths:
-            allowed = path in ('README.md', 'CONTRIBUTING.md') or re.fullmatch(
+            allowed = path in ('README.md', 'README.en.md') or re.fullmatch(
                 r'docs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.md', path)
             if not allowed or Path(path).name == 'AGENTS.md':
                 return 'full', 'non_documentation_change'
