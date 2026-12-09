@@ -28,6 +28,27 @@ class InstallTest(unittest.TestCase):
         c['database']={'host':'db.example.invalid','port':5432,'ca_file':'/tmp/database-ca.pem','quota_gib':100,'allowed_cidr':'10.20.0.0/16'}
         return c
 
+    def prepare_bundled(self, config, out):
+        if os.geteuid() == 0:
+            self.lib.prepare(config, out)
+        else:
+            with patch.object(self.lib.os, 'geteuid', return_value=0), patch.object(self.lib.os, 'chown'):
+                self.lib.prepare(config, out)
+
+    def test_bundled_prepare_requires_root_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.lib.os, 'geteuid', return_value=1000):
+            out = Path(tmp) / 'install'
+            with self.assertRaisesRegex(PermissionError, r'Bundled PostgreSQL setup requires root\. Run scripts/install-prepare\.py with sudo\.'):
+                self.lib.prepare(self.config(), out)
+            self.assertFalse(out.exists())
+
+    def test_external_prepare_accepts_nonroot(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.lib.os, 'geteuid', return_value=1000):
+            out = Path(tmp) / 'install'
+            self.lib.prepare(self.external_config(), out)
+            self.assertTrue((out / 'compose.env').is_file())
+            self.assertFalse((out / 'secrets/bootstrap-password').exists())
+
     def test_external_database_validation(self):
         try: self.lib.validate(self.external_config())
         except ValueError as error: self.fail('valid external database rejected: '+str(error))
@@ -47,7 +68,7 @@ class InstallTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'install'
             with patch.object(self.lib.secrets,'token_hex',return_value='a'*64),patch.object(self.lib.uuid,'uuid4',return_value=uuid.UUID(int=1)):
-                self.lib.prepare(self.config(),out)
+                self.prepare_bundled(self.config(),out)
             digest=hashlib.sha256()
             for path in sorted(out.rglob('*')):
                 if path.is_file(): digest.update(str(path.relative_to(out)).encode()+b'\0'+path.read_bytes().replace(str(out).encode(),b'INSTALL_ROOT')+b'\0')
@@ -131,13 +152,13 @@ class InstallTest(unittest.TestCase):
                     try: self.lib.validate(c)
                     except ValueError as error: self.fail('valid API origin rejected: '+str(error))
                     with tempfile.TemporaryDirectory() as tmp:
-                        out=Path(tmp)/'install';self.lib.prepare(c,out)
+                        out=Path(tmp)/'install';self.prepare_bundled(c,out)
                         self.assertIn('CHEESETRAP_API_ORIGIN='+case['canonical']+'\n',(out/'compose.env').read_text())
 
     def test_api_origin_default_and_invalid_types(self):
         with tempfile.TemporaryDirectory() as tmp:
             legacy=self.config();legacy.pop('api_origin',None)
-            out=Path(tmp)/'install';self.lib.prepare(legacy,out)
+            out=Path(tmp)/'install';self.prepare_bundled(legacy,out)
             self.assertIn('CHEESETRAP_API_ORIGIN=http://127.0.0.1:8080\n',(out/'compose.env').read_text())
         for value in ('',None,False,8080,[],{}):
             c=self.config();c['api_origin']=value
@@ -151,7 +172,7 @@ class InstallTest(unittest.TestCase):
     def test_load_balancer_keeps_host_ports_separate_from_public_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'install'
-            try: self.lib.prepare(self.load_balancer_config(),out)
+            try: self.prepare_bundled(self.load_balancer_config(),out)
             except ValueError as error: self.fail('valid load balancer installation rejected: '+str(error))
             sources=json.loads((out/'config/collector/sources.json').read_text())
             self.assertEqual(sources[0]['endpoints'][0]['public_port'],22)
@@ -216,7 +237,7 @@ class InstallTest(unittest.TestCase):
             c=copy.deepcopy(public); c['allowed_client_cidr']=cidr
             with self.assertRaises(ValueError): self.lib.validate(c)
         with tempfile.TemporaryDirectory() as tmp:
-            out=Path(tmp)/'install'; self.lib.prepare(public,out)
+            out=Path(tmp)/'install'; self.prepare_bundled(public,out)
             sources=json.loads((out/'config/collector/sources.json').read_text())
             self.assertTrue(all(s['is_test'] is False for s in sources))
             self.assertEqual(self.lib.load(out/'install.json'),public)
@@ -224,7 +245,7 @@ class InstallTest(unittest.TestCase):
     def test_prepare_creates_separate_private_secrets_and_stable_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'install'
-            self.lib.prepare(self.config(),out)
+            self.prepare_bundled(self.config(),out)
             values=[]
             for role in ('migration','api','collector','worker'):
                 path=out/'secrets'/f'{role}-url'
@@ -237,7 +258,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(sources[1]['endpoints'][1]['public_port'],18443)
             self.assertIn('API_BRIDGE=ctma-sensor\n',(out/'compose.env').read_text())
             original=(out/'config/collector/sources.json').read_bytes()
-            with self.assertRaises(ValueError): self.lib.prepare(self.config(),out)
+            with self.assertRaises(ValueError): self.prepare_bundled(self.config(),out)
             self.assertEqual((out/'config/collector/sources.json').read_bytes(),original)
             for value in values:
                 self.assertNotIn(value,(out/'compose.env').read_text())
@@ -248,7 +269,7 @@ class InstallTest(unittest.TestCase):
         import logging.handlers
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'install'
-            self.lib.prepare(self.config(),out)
+            self.prepare_bundled(self.config(),out)
             evidence=out/'logs/web/events.jsonl'
             original=b'{"event_type":"web.request","fixture":"preserve"}\n'
             evidence.write_bytes(original)
@@ -309,7 +330,7 @@ class InstallTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old=os.umask(0o077)
             try:
-                out=Path(tmp)/'install'; self.lib.prepare(self.config(),out)
+                out=Path(tmp)/'install'; self.prepare_bundled(self.config(),out)
             finally: os.umask(old)
             self.assertEqual((out/'config/collector').stat().st_mode&0o777,0o755)
             for relative,uid in [('cowrie/cowrie.json',999),('web/events.jsonl',65534)]:
@@ -340,7 +361,7 @@ class InstallTest(unittest.TestCase):
 
     def test_preflight_rejects_actual_nft_backend(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out=Path(tmp)/'install';c=self.config();self.lib.prepare(c,out)
+            out=Path(tmp)/'install';c=self.config();self.prepare_bundled(c,out)
             for name in ('cert.pem','key.pem'): (out/'config/web'/name).write_text('fixture')
             def run(args,data=None):
                 if args[:2]==['docker','version']: return '29.1.3'
@@ -405,7 +426,7 @@ class InstallTest(unittest.TestCase):
             if args==['nft','-j','list','tables']: return json.dumps({'nftables':[]})
             return ''
         with tempfile.TemporaryDirectory() as tmp:
-            out=Path(tmp)/'install';self.lib.prepare(c,out)
+            out=Path(tmp)/'install';self.prepare_bundled(c,out)
             for name in ('cert.pem','key.pem'): (out/'config/web'/name).write_text('fixture')
             with patch.object(Path,'exists',has_path),patch.object(self.lib,'run',side_effect=run),patch.object(self.lib,'network',return_value={}),patch.object(self.lib,'check_ports'),patch.object(self.lib.os,'uname',return_value=SimpleNamespace(sysname='Linux')),patch.dict(os.environ,{'SSH_CONNECTION':'100.64.0.2 50000 100.64.0.1 22'}):
                 for name,action in [('preflight',lambda:self.lib.check(c,out)),('apply',lambda:self.lib.firewall_action('apply',c,out))]:
@@ -415,7 +436,7 @@ class InstallTest(unittest.TestCase):
 
     def test_manifest_refresh_is_explicit_bounded_and_preserves_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
-            out=Path(tmp)/'install'; self.lib.prepare(self.config(),out)
+            out=Path(tmp)/'install'; self.prepare_bundled(self.config(),out)
             before=json.loads((out/'config/collector/sources.json').read_text())
             (out/'logs/cowrie/cowrie.json.2026-10-19').write_text('evidence\n')
             self.lib.refresh_sources(out)

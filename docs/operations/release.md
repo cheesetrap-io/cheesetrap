@@ -275,5 +275,10 @@ FoxIO terms and upstream image redistribution obligations.
 
 Apply the [installation](install.md), [retention](retention.md),
 [backup and restore](backup-restore.md), and [upgrade](upgrade.md) guides.
+For a bundled PostgreSQL upgrade to this release, stop PostgreSQL with Compose
+and run `sudo -n chown -R 999:999` on the actual mountpoint of the existing
+`<project>_postgres-data` volume once. Follow the
+[volume ownership step](install.md#set-bundled-postgresql-volume-ownership-once)
+before applying migrations.
 Review restored drafts and evidence. This binary sends no email. Never run an old
 worker alongside it.

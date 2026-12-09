@@ -25,7 +25,17 @@ import (
 
 func TestInstallHTTPSConfiguration(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "install")
-	prepare := exec.Command("python3", "-B", "scripts/install-prepare.py", "--config", "deploy/config.https.example.yaml", "--output", out)
+	prepare := exec.Command("python3", "-B", "-c", `
+import os
+import runpy
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, "scripts")
+sys.argv.pop(0)
+with patch.object(os, "geteuid", return_value=0), patch.object(os, "chown"):
+    runpy.run_path(sys.argv[0], run_name="__main__")
+`, "scripts/install-prepare.py", "--config", "deploy/config.https.example.yaml", "--output", out)
 	prepare.Dir = "../.."
 	if err := prepare.Run(); err != nil {
 		t.Fatal("HTTPS example installation failed")

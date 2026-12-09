@@ -151,7 +151,9 @@ removing it. Do not force removal or use a broad image prune.
 ops_docker image rm "${COMPOSE_PROJECT_NAME}:m1" "${COMPOSE_PROJECT_NAME}-web:m1"
 ```
 
-5. Apply forward migrations with the migration role. Recreate only previously
+5. Apply the one-time [bundled PostgreSQL volume ownership step](install.md#set-bundled-postgresql-volume-ownership-once)
+   when upgrading to the release that first runs PostgreSQL as UID and GID 999.
+   Then apply forward migrations with the migration role. Recreate only previously
    active services after the host guard passes. Set `RESUME_SERVICES` to the recorded
    subset of `api collector cowrie web worker`. Keep PostgreSQL and its volume.
    First compare the installation files, then refresh collector archive paths.

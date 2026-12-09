@@ -82,6 +82,7 @@ to move from a test identity to a production identity.
 
 Set the [sensor ingress policy](#sensor-ingress-policy) when you edit the
 config. Preparation stores it, and later steps reject a changed config.
+Bundled PostgreSQL preparation requires root. Run it with `sudo -n` as shown below.
 
 ```sh
 # Set addresses, management port, ingress policy, and unique project/network/bridge/subnet in an editor.
@@ -355,7 +356,8 @@ For old DBs that already have the River schema, do not recreate it. Stop API and
 worker, build the new image, and run `migrate`. Goose migration 8 introduced review
 and settings versions and contact-refresh requests. API enqueue permissions follow
 the official River migrations. Preserve existing schedules, reply addresses, and
-immutable revisions.
+immutable revisions. Apply the [volume ownership step](#set-bundled-postgresql-volume-ownership-once)
+before migrating the bundled database to this release.
 
 ```sh
 dc stop api worker
@@ -401,6 +403,27 @@ the worker. Preserve volumes and never grant general runtime accounts database-w
 schema creation privileges.
 
 For API clients and versioned mutations, see the [review API contract](../../CONTRIBUTING.md#review-api-contract).
+
+### Set bundled PostgreSQL volume ownership once
+
+This release runs bundled PostgreSQL as UID and GID 999. Run this step once
+after the backup and volume identity checks in the
+[upgrade procedure](upgrade.md#preserve-installation-identity-across-product-renames),
+with the app services stopped and before applying migrations. Use that
+procedure's `ops_compose` and `ops_docker` helpers. Docker mounts the existing
+`<project>_postgres-data` volume at `/var/lib/postgresql/data` in the container.
+Use Docker's reported mountpoint as the host path.
+
+```bash
+(
+  set -e
+  POSTGRES_VOLUME="${COMPOSE_PROJECT_NAME:?}_postgres-data"
+  POSTGRES_MOUNTPOINT=$(ops_docker volume inspect --format '{{.Mountpoint}}' "$POSTGRES_VOLUME")
+  ops_compose stop postgres
+  sudo -n chown -R 999:999 -- "${POSTGRES_MOUNTPOINT:?}"
+  ops_compose up -d --no-deps --wait postgres
+)
+```
 
 ## Operate drafts only
 
