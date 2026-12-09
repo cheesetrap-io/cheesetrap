@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -76,9 +77,12 @@ func TestInstallConfiguration(t *testing.T) {
 	var cfg struct {
 		Services map[string]struct {
 			Image       string
+			User        string
 			Environment map[string]string
+			CapDrop     []string    `json:"cap_drop"`
 			CPUs        float64     `json:"cpus"`
 			MemoryLimit json.Number `json:"mem_limit"`
+			SecurityOpt []string    `json:"security_opt"`
 			Ports       []struct {
 				HostIP    string `json:"host_ip"`
 				Published string
@@ -132,8 +136,15 @@ func TestInstallConfiguration(t *testing.T) {
 	if len(api.Ports) != 1 || api.Ports[0].HostIP != "127.0.0.1" || api.Ports[0].Published != "8080" {
 		t.Fatal("API not confined to IPv4 host loopback")
 	}
-	if len(cfg.Services["postgres"].Ports) != 0 || !cfg.Networks["management"].Internal {
+	postgres := cfg.Services["postgres"]
+	if len(postgres.Ports) != 0 || !cfg.Networks["management"].Internal {
 		t.Fatal("database or management network exposed")
+	}
+	if !slices.Contains(postgres.SecurityOpt, "no-new-privileges:true") {
+		t.Fatal("PostgreSQL must block privilege escalation")
+	}
+	if postgres.User != "999:999" || !slices.Contains(postgres.CapDrop, "ALL") {
+		t.Fatal("PostgreSQL must run as its unprivileged user without capabilities")
 	}
 	if api.Restart != "no" {
 		t.Fatal("API must not restart before its host guard")

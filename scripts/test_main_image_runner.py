@@ -291,7 +291,7 @@ class QemuWorkflowTests(unittest.TestCase):
             self.assertIn('path: ' + path, step)
             self.assertNotIn('.local', step, 'private evidence must never enter the build cache')
             self.assertNotIn('cache-hit', step.split('with:', 1)[1].split('key:', 1)[0])
-        self.assertIn('1.27.4', restore)
+        self.assertIn('1.27.5', restore)
         self.assertIn("hashFiles('go.mod', 'go.sum')", restore)
         self.assertIn('${{ github.sha }}', restore, 'new master commits must be able to refresh immutable keys')
         key = re.search(r'^          key: (.+)$', restore, re.M).group(1)
