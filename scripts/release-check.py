@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = (
-    'README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'LICENSE',
+    'README.md', 'README.en.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'LICENSE',
     'docs/operations/release.md', 'docs/operations/install.md', 'docs/operations/upgrade.md',
     'docs/operations/backup-restore.md', 'docs/operations/retention.md',
     'deploy/toolchain.lock.json', 'deploy/images.lock.json',

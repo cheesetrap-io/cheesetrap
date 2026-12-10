@@ -1,31 +1,28 @@
-# Streamed evidence and contact trust
+# 스트리밍 증거 저장과 연락처 신뢰
 
-Decision date 2026-10-27. Schemas 28 to 30.
+결정일: 2026-10-27 · 적용 스키마: 28~30.
 
-Per-input limits and bounded caches cannot prevent memory exhaustion if a worker
-reads an entire aggregation before checking its size. Detection context, report
-copies, revision validation, and DB `array_agg` share this risk. The chosen design
-splits storage and reads to process the complete aggregation rather than holding
-large reports or discarding evidence.
+워커가 크기를 확인하기 전에 집계 전체를 한꺼번에 읽으면 입력당 제한이나 캐시 상한이
+있어도 메모리가 고갈됩니다. 탐지 컨텍스트, 보고서 복사본, 리비전 검증, DB `array_agg`가
+모두 같은 위험을 안고 있었습니다. 큰 보고서를 보류하거나 증거를 버리는 대신, 저장과
+읽기를 분할해 전체 집계를 스트리밍으로 처리하는 구조를 채택했습니다.
 
-## Detection
+## 탐지
 
-Original events remain. `processing_events` projects only detection and report
-fields, without bodies, headers, or credentials. The worker reads context in
-128-event batches, applies existing Go rules, and stages matches in `detection_work`.
-Under the processing-cursor lock it determines the window and actual evidence set.
-Results, completion, and cursor commit atomically. Staging is cleared before commit.
-Failure or cancellation rolls back the whole transaction.
+원본 이벤트는 그대로 둡니다. `processing_events`는 본문·헤더·자격 증명을 뺀 탐지·보고서용
+필드만 투영합니다. 워커는 컨텍스트를 128건씩 배치로 읽어 기존 Go 규칙을 적용하고,
+일치 결과를 `detection_work`에 임시 적재합니다. 처리 커서 잠금 아래에서 윈도우와
+실제 증거 집합을 확정한 뒤 결과, 완료 상태, 커서를 원자적으로 커밋합니다. 임시
+데이터는 커밋 전에 비우며, 실패나 취소 시 트랜잭션 전체를 롤백합니다.
 
-Observed-time windows of plus or minus ten minutes, completed lower ingestion
-sequences, all equal-time events, and the earliest eligible window containing the
-trigger retain their meaning. PostgreSQL sorting and window calculations can spill
-to disk under `work_mem=4MB`. A chunk holds at most 128 IDs in the same ingestion
-sequence bucket. References attach in one SQL statement after creation without
-repeated scans of all accumulated references.
+관측 시각 기준 ±10분 윈도우, 완료된 하위 수집 시퀀스, 동일 시각 이벤트 전체 포함,
+트리거를 포함하는 가장 이른 유효 윈도우 규칙은 그대로 유지합니다. PostgreSQL 정렬과
+윈도우 계산은 `work_mem=4MB` 아래에서 디스크로 스필될 수 있습니다. 청크 하나는 같은
+수집 시퀀스 버킷의 ID를 최대 128개까지 담습니다. 참조는 생성 후 단일 SQL 문으로
+연결해 누적 참조 전체를 반복 스캔하지 않습니다.
 
-New detections use `evidence_hash_scheme=sha256-chain-v2`. For sorted UUID bytes
-`u1` through `un`, each 16 bytes, the hash is:
+새 탐지는 `evidence_hash_scheme=sha256-chain-v2`를 씁니다. 정렬된 16바이트 UUID
+`u1`~`un`에 대한 해시 계산은 다음과 같습니다.
 
 ```
 S0 = SHA256(UTF8("cheesetrap:evidence:sha256-chain-v2"))
@@ -33,76 +30,66 @@ Si = SHA256(S(i-1) || ui)
 hash = hex(SHA256(Sn || uint64_big_endian(n)))
 ```
 
-The DB lazily validates actual membership hash, count, duplicates, and bucket width
-with the same constant-size state. Existing `sha256-json-v1` hashes and legacy and
-chunked representations remain intact. Reprocessing also streams the v1 hash and
-compares actual ID sets without duplicating or changing prior results.
+DB는 동일한 상수 크기 상태로 실제 멤버십 해시, 개수, 중복, 버킷 폭을 지연 검증합니다.
+기존 `sha256-json-v1` 해시와 레거시·청크 표현은 손대지 않습니다. 재처리 시에도 v1
+해시를 스트리밍으로 계산해 실제 ID 집합을 비교하므로 이전 결과를 중복 생성하거나
+바꾸지 않습니다.
 
-## Report revisions
+## 보고서 리비전
 
-There is one report per IP and reporting window. All evidence and rules go into
-`report_proof_parts`. The worker seals `report_proofs` before creating a revision.
-A part holds at most 32 evidence items or one rule. Copies have no foreign keys to
-source events or detections.
+IP와 보고 윈도우마다 보고서는 하나만 존재합니다. 모든 증거와 규칙은
+`report_proof_parts`에 저장되며, 워커는 리비전을 만들기 전에 `report_proofs`를
+봉인(seal)합니다. 파트 하나는 증거 최대 32건 또는 규칙 1건을 담으며, 복사본에는 원본
+이벤트나 탐지를 가리키는 외래 키를 두지 않습니다.
 
-`sha256-parts-v1` binds each part's exact UTF-8 JSON bytes and order. Its initial
-state is `SHA256(UTF8("cheesetrap:report:sha256-parts-v1"))`. Each part updates it
-with `SHA256(previous_state || SHA256(part_bytes))`. Sealing checks contiguous part
-sequence and item positions and complete counts. The revision content digest binds
-the manifest scheme, both hashes, and both counts. Runtime roles cannot modify,
-delete, or append sealed parts. A new revision must exactly match a sealed manifest
-for the same report.
+`sha256-parts-v1`은 각 파트의 정확한 UTF-8 JSON 바이트와 순서를 묶습니다. 초기 상태는
+`SHA256(UTF8("cheesetrap:report:sha256-parts-v1"))`이며, 각 파트는
+`SHA256(previous_state || SHA256(part_bytes))`로 상태를 갱신합니다. 봉인 시 파트
+순번과 항목 위치의 연속성, 전체 개수를 검증합니다. 리비전 콘텐츠 다이제스트는 매니페스트
+스킴, 두 해시, 두 개수를 함께 묶습니다. 런타임 역할은 봉인된 파트를 수정·삭제·추가할
+수 없으며, 새 리비전은 같은 보고서의 봉인된 매니페스트와 정확히 일치해야 합니다.
 
-Old revision JSON and digests never change. Legacy validation traverses saved
-arrays with a cursor to compute their original digest. Editing an old revision
-copies its complete evidence into new parts and hashes the new revision only.
-Reading a historical single JSONB value still incurs detoast cost. New aggregations
-avoid creating such large single values.
+이전 리비전의 JSON과 다이제스트는 변하지 않습니다. 레거시 검증은 커서로 저장된 배열을
+순회해 원래 다이제스트를 계산합니다. 이전 리비전을 수정하면 전체 증거를 새 파트로
+복사하고 새 리비전만 해시합니다. 과거 단일 JSONB 값을 읽을 때는 여전히 detoast 비용이
+들지만, 새 집계는 이런 대형 단일 값을 만들지 않습니다.
 
-The management API reads new parts and old arrays with the same pagination and
-count contract. Cleanup preserves terminal status, age, uncertain-delivery, and
-reference protection. It deletes owned copies before parts, each within the
-configured batch limit. Restore must include all manifests and parts. Automatic
-schema downgrade is unsupported.
+관리 API는 새 파트와 기존 배열 모두에 동일한 페이지네이션과 개수 계약을 적용합니다.
+정리 작업은 종료 상태, 경과 기간, 불확실한 발송 상태, 참조 보호를 유지하며 설정된 배치
+한도 안에서 소유 복사본을 먼저 지운 뒤 파트를 지웁니다. 복구에는 모든 매니페스트와
+파트가 포함되어야 하며, 자동 스키마 다운그레이드는 지원하지 않습니다.
 
-## Draft content and contact provenance
+## 초안 본문과 연락처 출처
 
-Service lists are bounded to 256 KiB and rule summaries to 512 KiB. Overflow is
-explicitly marked as an omitted summary. Evidence excerpts retain the 50-item and
-32 KiB limits, and report bodies retain the 1 MiB limit. Full evidence and rule
-copies are never reduced. Legacy signed mail bodies were not shortened afterward.
-The [draft-only decision](0003-report-drafts-only.md) removes SMTP execution.
+서비스 목록은 256 KiB, 규칙 요약은 512 KiB로 제한하며 초과분은 생략 요약으로 명시합니다.
+증거 발췌는 50건·32 KiB, 보고서 본문은 1 MiB 제한을 유지합니다. 전체 증거와 규칙
+복사본은 줄이지 않으며, 과거 서명된 메일 본문도 사후 축약하지 않았습니다. SMTP 실행은
+[신고 초안 전용 결정](0003-report-drafts-only.md)으로 제거되었습니다.
 
-WHOIS is an unauthenticated TCP source. Its contacts require operator review.
-The historical automatic-delivery policy required HTTPS RDAP provenance, an abuse
-role, and address-range evidence bound to the exact selected email. Another
-candidate's RDAP provenance could not authorize it. Legacy WHOIS auto-approvals
-were rechecked before delivery. These are historical safety rules, not a current
-sender or automatic-approval capability. Contact provenance remains visible for
-manual draft review.
+WHOIS는 인증되지 않은 TCP 출처이므로 연락처를 운영자가 직접 검토해야 합니다. 과거 자동
+발송 정책은 HTTPS RDAP 출처, abuse 역할, 선택된 이메일에 정확히 묶인 주소 대역 증거를
+요구했고, 다른 후보의 RDAP 출처로 대신 승인할 수 없었습니다. 기존 WHOIS 자동 승인도
+발송 전에 다시 검증했습니다. 이는 과거 안전 규칙일 뿐 현재 발송이나 자동 승인 기능이
+아니며, 연락처 출처 정보는 수동 초안 검토를 위해 계속 표시됩니다.
 
-## Resources and verification scope
+## 리소스와 검증 범위
 
-Bounded memory does not guarantee unlimited throughput or disk. Large aggregations
-use more DB workspace and transaction time. Detection, draft creation, contact
-refresh, and historical pre-delivery inspection removed fixed River execution
-limits while retaining external lookup and historical SMTP network timeouts.
-Cooperative yields between events, shutdown cancellation, and storage guards remain.
-Cursor and draft locks span one aggregation. Observe operational throughput and free space.
+메모리 상한이 무제한 처리량이나 디스크 용량을 보장하지는 않습니다. 큰 집계일수록 DB
+작업 공간과 트랜잭션 시간이 늘어납니다. 탐지, 초안 생성, 연락처 갱신, 과거 발송 전
+검사는 고정된 River 실행 시간 제한을 없애되 외부 조회와 과거 SMTP 네트워크 타임아웃은
+유지했습니다. 이벤트 간 양보(cooperative yield), 종료 취소, 스토리지 가드도 그대로
+남습니다. 커서와 초안 잠금은 집계 하나 단위로 유지되므로 운영 처리량과 여유 공간을
+관측해야 합니다.
 
-Authenticated contact changes and historical approval and retry review use request
-cancellation and shutdown signals instead of the ordinary ten-second API computation
-limit. Authentication still has its existing budget. CSRF, body-size, and body-read
-limits remain. Response writes are bounded to 15 seconds after computation.
-Part reads fetch at most 32 parts and 1 MiB total at a time. If the first part exceeds
-that size, it alone is read completely. Whole-report validation never approves a
-partial result. Byte budgets also bound rule descriptions containing every allowed
-path length without truncating the evidence or explanations.
+인증된 연락처 변경과 과거 승인·재시도 검토는 일반 API의 10초 연산 제한 대신 요청 취소와
+종료 신호를 따릅니다. 인증 예산과 CSRF·본문 크기·본문 읽기 제한은 그대로이며, 연산 후
+응답 쓰기는 15초로 제한합니다. 파트 읽기는 한 번에 최대 32개 파트·총 1 MiB까지 가져오며,
+첫 파트가 이를 넘으면 그 파트 하나만 끝까지 읽습니다. 전체 보고서 검증은 부분 결과를
+승인하지 않습니다. 바이트 예산은 허용된 모든 경로 길이를 포함하는 규칙 설명에도 적용하되
+증거와 설명 자체는 잘라내지 않습니다.
 
-`TestSecurityAggregateMemory` exercises real detection, draft creation, and revision
-editing in a Linux 256 MiB cgroup with about 284 MiB of synthetic bodies and headers
-passed through the normalizer. It does not verify public sensors, real SMTP,
-production host firewalls, or infinite-input capacity. It also stores 32 rule
-explanations of about 10.68 MiB each, produced by the real normalizer and detector,
-and checks edits and complete traversal. This detects regressions where row-count
-limits alone read too many large parts at once.
+`TestSecurityAggregateMemory`는 Linux 256 MiB cgroup 안에서 정규화기를 거친 약 284 MiB
+분량의 합성 본문·헤더로 실제 탐지, 초안 생성, 리비전 편집을 검증합니다. 이 테스트는
+공인 센서, 실제 SMTP, 운영 호스트 방화벽, 무한 입력 용량을 검증하지 않습니다. 또한 실제
+정규화기와 탐지기가 만든 약 10.68 MiB짜리 규칙 설명 32건을 저장하고 편집과 전체 순회를
+검사해, 행 수 제한만으로 대형 파트를 한꺼번에 읽는 회귀를 잡아냅니다.

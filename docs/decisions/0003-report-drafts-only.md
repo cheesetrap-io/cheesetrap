@@ -1,37 +1,34 @@
-# 0003. Prepare report drafts without sending email
+# 0003. 이메일을 발송하지 않고 신고 초안만 준비
 
-Cheesetrap prepares report drafts. The operator reviews evidence, contact sources,
-subject and body, and handles any communication outside Cheesetrap.
+cheesetrap은 침해 신고 초안까지만 준비합니다. 운영자가 증거, 연락처 출처, 제목과
+본문을 검토한 뒤 실제 발송이나 외부 소통은 cheesetrap 밖에서 처리합니다.
 
-## Domain and contracts
+## 도메인과 계약
 
-`ReportDraft` is the management API shape. It identifies a report, its current
-immutable revision, copied evidence and registry contact information. Its review
-states are `held`, `needs_review`, and `rejected`. Historical sending aggregates
-are read-only `archived` drafts. The same classification covers any report with
-`delivery_uncertain` or a persisted delivery attempt, even when its stored state
-is `held` or `needs_review`. The API refuses contact changes, refresh and exclusion
-for these records. The UI asks the operator to compare external records before
-manual communication. This preserves uncertainty without restoring delivery history. A refresh or contact selection appends a revision
-and preserves prior revisions and evidence. Exclusion preserves the record.
+관리 API의 기본 형태는 `ReportDraft`입니다. 보고서 식별자, 현재의 변경 불가능한
+리비전, 복사된 증거, 레지스트리 연락처 정보를 담으며 검토 상태는 `held`, `needs_review`,
+`rejected` 세 가지입니다. 과거 발송 집계는 읽기 전용 `archived` 초안으로 분류합니다.
+저장된 상태가 `held`나 `needs_review`이더라도 `delivery_uncertain`이거나 저장된 발송
+시도가 있으면 똑같이 `archived`로 분류하며, API는 이런 레코드의 연락처 변경·갱신·제외를
+거부합니다. UI는 수동 발송 전에 외부 기록과 대조하도록 안내해, 발송 이력 화면을
+복원하지 않고도 불확실성을 보존합니다. 갱신이나 연락처 선택은 기존 리비전과 증거를
+남긴 채 새 리비전을 추가하며, 제외 처리도 레코드를 지우지 않습니다.
 
-Remove approval, manual send, automatic approval, delivery scheduling, retries,
-SMTP tests and configuration, delivery workers and delivery history UI and API.
-Keep the aggregation calendar because it defines which evidence belongs to a draft.
-It is not a delivery schedule.
+승인, 수동 발송, 자동 승인, 발송 예약, 재시도, SMTP 테스트·설정, 발송 워커, 발송 이력
+UI·API는 모두 제거합니다. 집계 캘린더는 초안에 포함할 증거 범위를 정하는 용도이므로
+유지하며, 발송 일정이 아닙니다.
 
-## Upgrade and data policy
+## 업그레이드와 데이터 정책
 
-Do not edit old migrations or delete existing records and secrets. Legacy SQL
-schema, permissions and signed payload fields remain for forward upgrades and
-historical digest verification. They confer no sending capability in this binary.
-Existing retention functions can still remove expired terminal history under the
-established policy. Restore tooling retains its conservative legacy classification
-and DB hold. Neither path transmits mail. No delivery queue
-is consumed or repaired, and no SMTP transport exists. Stop all old binaries
-before upgrading. Running an older worker against the DB can still send mail.
-Legacy queued River jobs remain stored and cannot transmit under this binary.
+기존 마이그레이션을 수정하거나 기존 레코드와 시크릿을 삭제하지 마세요. 레거시 SQL
+스키마, 권한, 서명 페이로드 필드는 순방향 업그레이드와 과거 다이제스트 검증을 위해
+남겨 두며, 현재 바이너리에는 어떤 발송 권한도 부여하지 않습니다. 기존 보관 정책 함수는
+정해진 기준에 따라 만료된 종료 이력을 계속 정리할 수 있고, 복구 도구도 보수적인 레거시
+분류와 DB 보류를 유지합니다. 두 경로 모두 메일을 보내지 않습니다. 발송 큐를 소비하거나
+복구하지 않으며 SMTP 전송 계층 자체가 없습니다. 업그레이드 전에 구버전 바이너리를 모두
+중지하세요. 구버전 워커가 DB에 붙으면 여전히 메일을 보낼 수 있습니다. 큐에 남은 과거
+River 작업은 DB에 보관되지만 현재 바이너리에서는 실행되지 않습니다.
 
-Hiding UI actions or adding a send-disable setting was rejected because either
-keeps the sending responsibility and makes stale settings dangerous. A new
-outbox, compatibility transport or destructive cleanup migration is unnecessary.
+UI 버튼만 숨기거나 발송 비활성화 옵션을 두는 방식은 발송 책임을 코드에 남기고 오래된
+설정이 위험해지므로 채택하지 않았습니다. 새 아웃박스, 호환 전송 계층, 파괴적인 정리
+마이그레이션도 불필요합니다.

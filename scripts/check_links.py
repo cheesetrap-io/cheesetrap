@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "DESIGN.md",
+DEFAULT = ["README.md", "README.en.md", "SECURITY.md",
            "THIRD_PARTY_NOTICES.md", "AGENTS.md", "internal/AGENTS.md",
            "web/AGENTS.md", "docs"]
 LINK = re.compile(r"\]\(\s*([^)\s]+?)\s*\)")

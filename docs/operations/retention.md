@@ -1,169 +1,151 @@
-# Retention and storage operations
+# 보관 정책과 스토리지 운영
 
-By default, normalized events remain for 30 days after ingestion. Terminal report
-evidence copies, delivery records, and audit history remain for 180 days after the
-last change. Completed River jobs remain for seven days. A DB trigger records each
-report's last change. Earlier migrations initialized old reports to the migration
-time. Policy changes do not reset that timestamp.
+기본적으로 정규화 이벤트는 수집 후 30일, 종료된 보고서의 증거 복사본·발송 기록·감사
+이력은 마지막 변경 후 180일, 완료된 River 작업은 7일 동안 보관합니다. 보고서의 마지막
+변경 시각은 DB 트리거가 기록하며 이전 마이그레이션은 기존 보고서를 마이그레이션 시각으로
+초기화했습니다. 정책을 바꿔도 이 타임스탬프는 초기화되지 않습니다.
 
-Only `sent`, `rejected`, and `closed_unconfirmed` reports are eligible for cleanup.
-Review, preparation, sending, retry, failure, cancellation, and unresolved unknown
-outcomes remain protected. Closing an unknown outcome without retransmission protects
-it until the later of its immutable `retention_until` minimum of 180 days and the
-current terminal-history period. Legacy states are retained for compatibility.
-The current binary has no sender.
+정리 대상 보고서는 `sent`, `rejected`, `closed_unconfirmed`뿐입니다. 검토 중, 준비,
+발송, 재시도, 실패, 취소, 미해결 `unknown` 결과는 보호됩니다. 재전송 없이 `unknown`
+결과를 마감하면 불변 `retention_until` 최소값(180일)과 현재 종료 이력 보관 기간 중
+더 늦은 시점까지 보호됩니다. 레거시 상태는 호환성을 위해 유지되며 현재 바이너리에는
+발송기가 없습니다.
 
-## Policy changes and effective boundaries
+## 정책 변경과 적용 경계
 
-Change the `retention` object in settings or `PATCH /api/v1/settings` with the usual
-expected version, idempotency key, and CSRF checks. The audit records the settings
-version and policy values. Old settings with missing keys use the defined defaults.
-Invalid stored values or failed reads never become arbitrary defaults used for deletion.
+설정 화면이나 `PATCH /api/v1/settings`로 `retention` 객체를 변경할 수 있으며 기존과
+동일하게 `expected_version`, 멱등성 키, CSRF 검증을 거칩니다. 감사 로그에 설정 버전과
+정책 값이 기록됩니다. 키가 빠진 이전 설정에는 기본값이 적용되지만, 잘못 저장된 값이나
+읽기 실패를 임의 기본값으로 대체해 삭제에 쓰지는 않습니다.
 
-| Field | Default | Allowed range |
+| 필드 | 기본값 | 허용 범위 |
 | --- | --- | --- |
-| `raw_days` | 7 days | 1 to 365 days |
-| `raw_bytes` | String `1073741824`, 1 GiB per sensor | String bytes `33554432` to `1099511627776` |
-| `event_days` | 30 days | 1 to 3650 days |
-| `history_days` | 180 days | 1 to 3650 days |
-| `job_days` | 7 days | 1 to 365 days |
+| `raw_days` | 7일 | 1~365일 |
+| `raw_bytes` | 문자열 `1073741824` (센서당 1 GiB) | 문자열 바이트 `33554432`~`1099511627776` |
+| `event_days` | 30일 | 1~3650일 |
+| `history_days` | 180일 | 1~3650일 |
+| `job_days` | 7일 | 1~365일 |
 
-Send all fields when changing the object. The next DB cleanup call after commit
-reads the new policy. An active call finishes its snapshot. Cleanup of detections
-already marked `retiring` completes even if retention increases. Shorter periods
-can make existing data eligible. Increasing a period does not restore deleted data.
-Protection, unique attribution, copies, and legacy and chunked evidence proofs remain.
+객체를 변경할 때는 모든 필드를 함께 보내야 합니다. 커밋 이후 다음 DB 정리 호출부터
+새 정책을 읽으며, 진행 중인 호출은 시작 시점 스냅샷으로 마무리합니다. 보관 기간을
+늘려도 이미 `retiring` 표시된 탐지 정리는 끝까지 완료되며, 기간을 줄이면 기존 데이터가
+즉시 삭제 대상이 될 수 있습니다. 기간을 늘려도 이미 삭제된 데이터는 복구되지 않습니다.
+보호 규칙, 고유 귀속, 복사본, 레거시·청크 증거 증명은 그대로 유지됩니다.
 
-The host raw timer reads policy once from PostgreSQL and uses it for preview and
-cleanup. A read or validation failure prevents preview, service stops, and deletion.
-Changes during a call apply next time. The limit of 64 archives per sensor and
-32 MiB or daily rotation remains. A high period or size setting can reach the
-archive-count limit first. That requires operator review, not forced deletion.
-Allowed policy ranges do not guarantee capacity or throughput.
+호스트 원본 로그 타이머는 PostgreSQL에서 정책을 한 번 읽어 미리보기와 정리에 모두
+씁니다. 읽기나 검증에 실패하면 미리보기, 서비스 중지, 삭제를 모두 진행하지 않으며,
+호출 도중 바뀐 정책은 다음 실행부터 적용됩니다. 센서당 아카이브 최대 64개와 32 MiB
+또는 일일 로테이션 제한은 유지되므로, 기간이나 크기 설정이 크면 아카이브 개수 상한에
+먼저 도달할 수 있습니다. 이 경우 강제 삭제하지 않으며 운영자가 직접 검토해야 합니다.
+허용 정책 범위가 디스크 용량이나 처리량을 보장하지는 않습니다.
 
-The worker reconciles the `retention` queue each minute. While cleanup progresses,
-it repeats short transactions with at most 1,000 rows per statement, yields 10 ms
-after commit, and reacquires locks in the next transaction. After 20 seconds,
-including storage measurement, it stops new calls and resumes after one second.
-A call processes one terminal report. Child evidence, revisions, approvals, and
-delivery records also use at most 1,000 rows per statement. Large reports lose
-eligible children over several calls and the report last. SQL lock timeout is
-one second and the call budget is five seconds. Only irreversible terminal states
-allow this process. The worker has no direct DELETE permission on events or
-immutable report data. Cleanup functions fix `search_path`, enforce retention,
-and bound time by the real DB clock. API and collector cannot call them.
+워커는 매분 `retention` 큐를 조정합니다. 정리할 데이터가 있으면 문당 최대 1,000행씩
+짧은 트랜잭션을 반복하고 커밋마다 10 ms 양보한 뒤 다음 트랜잭션에서 잠금을 다시
+잡습니다. 스토리지 측정을 포함해 20초가 지나면 새 호출을 멈추고 1초 뒤에 재개합니다.
+호출당 종료 보고서 1건을 처리하며 하위 증거, 리비전, 승인, 발송 기록도 문당 최대
+1,000행으로 지웁니다. 큰 보고서는 여러 호출에 걸쳐 삭제 대상 자식을 먼저 비우고
+마지막에 보고서를 삭제합니다. SQL 잠금 타임아웃은 1초, 호출 예산은 5초이며 되돌릴 수
+없는 종료 상태만 정리할 수 있습니다. 워커에는 이벤트나 불변 보고서 데이터에 대한 직접
+DELETE 권한이 없습니다. 정리 함수는 `search_path`를 고정하고 실제 DB 시계로 시간을
+판단하며, API와 수집기는 이 함수를 호출할 수 없습니다.
 
-Events not yet processed by the detection cursor or not yet sealed remain protected. Detections
-and evidence remain until aggregation completes and report evidence copies exist.
-Copies remain visible after source events expire. `protected_events` and
-`storage_backlog` show expired but protected events. For growing backlog, check
-worker health, failed lookups, and pending review. Never weaken evidence protection
-to recover disk space.
+탐지 커서가 아직 처리하지 않았거나 봉인되지 않은 이벤트는 보호됩니다. 탐지와 증거는
+집계가 끝나고 보고서 증거 복사본이 생성될 때까지 유지되며, 원본 이벤트가 만료된 뒤에도
+복사본은 계속 볼 수 있습니다. `protected_events`와 `storage_backlog`는 만료되었지만
+보호 중인 이벤트를 보여 줍니다. 적체가 커지면 워커 상태, 조회 실패, 미검토 초안을
+점검하되 디스크 공간을 확보하려고 증거 보호를 약화하지 마세요.
 
-Chunk cleanup locks the detection cursor before the report draft lock.
-Since migration 20, it drains existing `retiring` detections first without repeating
-their evidence proof. For new candidates it counts actual shared-chunk members
-and copies once per chunk, then sums by detection. A mismatch with the immutable
-count, or any uncopied member, protects the detection. Legacy links receive the
-same checks. Candidates are not truncated in a way that lets an early protected
-detection block later eligible detections. Only completed aggregation with a copy
-of every actual evidence member can become `retiring`. Such detections leave reads
-and redetection retries without changing original counts, hashes, or explanations.
-References drain in bounded batches, empty detections disappear, and shared chunks remain.
+청크 정리는 보고서 초안 잠금보다 먼저 탐지 커서를 잠급니다. 마이그레이션 20부터는 이미
+`retiring` 상태인 탐지를 증거 증명 재검증 없이 먼저 비웁니다. 새 후보에 대해서는 청크당
+실제 공유 청크 멤버와 복사본을 한 번씩 세어 탐지별로 합산하며, 불변 개수와 다르거나
+복사되지 않은 멤버가 하나라도 있으면 해당 탐지를 보호합니다. 레거시 링크도 동일하게
+검사합니다. 앞선 보호 대상 탐지가 뒤쪽 정리 가능 탐지를 막지 않도록 후보를 임의로
+자르지 않습니다. 모든 실제 증거 멤버의 복사본이 존재하는 완료된 집계만 `retiring`이 될
+수 있으며, `retiring` 탐지는 원본 개수·해시·설명을 바꾸지 않은 채 조회와 재탐지 대상에서
+빠집니다. 참조를 제한된 배치로 비워 빈 탐지를 제거하되 공유 청크는 유지합니다.
 
-Unreferenced chunks become `retired` before their member links drain. Migration 21
-reads members only under retired headers and deletes selected row locations within
-the same SQL statement. It keeps `(chunk_id,event_id)` order and the 1,000-row
-limit without persisting row locations. A later worker continues interrupted cleanup.
-New detections never reuse a retiring chunk, even with identical evidence.
-Legacy links drain too, without bulk conversion. For upgrades after an older
-version partly drained links, migration 17 checks completed windows, remaining
-copies, and expiration before inheriting `retiring`. Original counts, hashes,
-and remaining links stay intact. `protected_events` includes expired events
-protected by pending chunk foreign keys, so events can remain after their detection
-disappears until cleanup completes.
+참조가 없어진 청크는 멤버 링크를 비우기 전에 `retired` 상태가 됩니다. 마이그레이션 21은
+retired 헤더 아래 멤버만 읽어 동일 SQL 문 안에서 선택된 행을 삭제하며, 행 위치를 따로
+저장하지 않고 `(chunk_id, event_id)` 순서와 1,000행 제한을 유지합니다. 중단되더라도
+이후 워커가 이어서 정리하며, 새 탐지는 증거가 같더라도 `retiring` 청크를 재사용하지
+않습니다. 레거시 링크도 일괄 변환 없이 순차적으로 비웁니다. 구버전에서 링크를 일부만
+비운 뒤 업그레이드하는 경우, 마이그레이션 17이 완료된 윈도우·잔여 복사본·만료 여부를
+확인한 뒤 `retiring`을 이어받으며 원본 개수·해시·잔여 링크는 보존합니다.
+`protected_events`에는 미정리 청크 외래 키로 보호되는 만료 이벤트가 포함되므로 탐지가
+사라진 뒤에도 청크 정리가 끝날 때까지 이벤트가 남을 수 있습니다.
 
-Do not run an older binary that cannot read chunks against a DB containing chunks.
-Use [isolated recovery](backup-restore.md). Throughput and chunk-width decisions
-need separate load evidence.
+청크를 읽지 못하는 구버전 바이너리를 청크가 들어 있는 DB에 연결하지 마세요. 복구가
+필요하면 [격리 복구 절차](backup-restore.md)를 따릅니다. 처리량과 청크 폭 조정에는
+별도 부하 증거가 필요합니다.
 
-The worker acquires cursor then draft locks in the same transaction within the
-five-second call budget. If another task owns a row lock, it rolls back without
-deletion, releases the connection, waits a cancellable 50 ms, and retries within
-the 20-second job budget. At the budget boundary River snoozes it for one second.
-`metadata.snoozes` counts deferrals, not completions or failures. Check
-`retention_status.checked_at`, completion times, snoozes, and final queue state.
-Missing singletons, permission or SQL errors, cancellation, execution failure,
-and commit failure remain ordinary failures. Lock avoidance does not guarantee
-fairness under sustained contention. Monitor continued retention completion.
-The one-second SQL lock timeout, five-second call budget, and copy protections remain.
+워커는 5초 호출 예산 안에서 같은 트랜잭션으로 커서 잠금과 초안 잠금을 순서대로 잡습니다.
+다른 작업이 행 잠금을 쥐고 있으면 삭제 없이 롤백하고 커넥션을 반환한 뒤, 취소 가능한
+50 ms 대기 후 20초 작업 예산 안에서 재시도합니다. 예산 경계에 닿으면 River가 1초 동안
+스누즈합니다. `metadata.snoozes`는 완료나 실패가 아니라 연기 횟수를 셉니다.
+`retention_status.checked_at`, 완료 시각, 스누즈 횟수, 최종 큐 상태를 함께 확인하세요.
+싱글톤 누락, 권한·SQL 오류, 취소, 실행 실패, 커밋 실패는 일반 실패로 남습니다. 잠금
+회피가 지속 경합 상황에서 공정성을 보장하지는 않으므로 보관 정리가 계속 완료되는지
+모니터링해야 합니다. 1초 SQL 잠금 타임아웃, 5초 호출 예산, 복사본 보호는 그대로 유지됩니다.
 
-## Raw JSONL
+## 원본 JSONL
 
-The host operator owns raw deletion. The collector reads logs only. Preserve log
-permissions and engine isolation, then run:
+원본 로그 삭제는 호스트 운영자가 담당하며 수집기는 로그를 읽기만 합니다. 로그 권한과
+엔진 격리를 유지한 채 아래 명령을 실행합니다.
 
 ```sh
 sudo -n python3 scripts/retain-raw-logs.py --output /absolute/install/root
 ```
 
-Register a host timer to run this each minute. Record its exact unit name
-and activation state for recovery. Set `RAW_TIMER` to that unit name when using
-the recovery procedures. Leave it empty if you run cleanup manually without a timer.
-The script first checks read-only whether work is needed. If needed, it stops collector, Cowrie, and web, verifies
-the stops, and rotates by rename and recreate. It applies the configured period
-and total managed JSONL size per sensor, deleting oldest archives first.
-Rotation triggers include the first nonempty file, a 32 MiB or 24-hour boundary,
-and total-size overflow. Age uses archive modification time. With seven-day
-retention and daily rotation, the oldest event can remain about eight days.
-This is neither per-event expiration nor a hard filesystem quota. Growth between
-runs can temporarily exceed the configured size.
+이 명령을 매분 실행하는 호스트 타이머를 등록하고, 복구 시 쓸 수 있도록 정확한 유닛
+이름과 활성화 상태를 기록해 두세요. 복구 절차에서는 `RAW_TIMER`에 해당 유닛 이름을
+넣고, 타이머 없이 수동 실행한다면 비워 둡니다. 스크립트는 먼저 읽기 전용으로 작업 필요
+여부를 확인하고, 필요하면 수집기·Cowrie·웹 센서를 중지하고 중지 상태를 검증한 뒤
+이름 변경과 재생성으로 로테이션합니다. 센서별로 설정된 기간과 관리 대상 JSONL 총
+크기를 적용해 가장 오래된 아카이브부터 삭제합니다. 첫 비어 있지 않은 파일, 32 MiB
+또는 24시간 경계, 총 크기 초과가 로테이션 조건이며 경과 시간은 아카이브 수정 시각을
+기준으로 봅니다. 7일 보관과 일일 로테이션 기준으로는 가장 오래된 이벤트가 약 8일간
+남을 수 있습니다. 이는 이벤트 단위 만료나 하드 파일시스템 쿼터가 아니며, 실행 간격
+사이에 설정 크기를 일시 초과할 수 있습니다.
 
-Failure after stopping can leave services stopped. A retry remembers only the
-state at retry time, so it does not restart services stopped by an earlier failure.
-Use explicit recovery below. Success resumes only container IDs running before
-that call with `docker start`, without starting Compose dependencies. Removed
-one-shot migration containers or another overlay's current rendering cannot block
-collector resumption.
+서비스 중지 후 실패하면 서비스가 멈춘 채로 남습니다. 재시도는 재시도 시점의 상태만
+기억하므로 이전 실패로 멈춘 서비스를 자동으로 다시 띄우지 않습니다. 아래 복구 절차를
+직접 따라야 합니다. 성공 시에는 호출 직전에 실행 중이던 컨테이너 ID만 `docker start`로
+재개하며 Compose 의존성은 건드리지 않습니다. 제거된 일회성 마이그레이션 컨테이너나
+다른 오버레이 렌더링 상태가 수집기 재개를 막지 않습니다.
 
-For legacy CD installations, `org.cheesetrap.cd-template` links each CD collector
-to the full original Compose collector ID. The script discovers, stops, and
-checks every exact ID, then resumes only previously running IDs. When
-`/var/lib/cheesetrap-cd` exists, it holds the deployment `lock` from policy read
-through resumption. A held lock fails before changes. Install this retention-script
-version at the actual timer path before enabling a CD collector. The original
-Compose collector remains the ownership reference. Do not delete it or change its label.
+레거시 CD 설치에서는 `org.cheesetrap.cd-template` 레이블이 각 CD 수집기를 원본
+Compose 수집기의 전체 ID에 연결합니다. 스크립트는 일치하는 모든 ID를 찾아 중지·검증한
+뒤 이전에 실행 중이던 ID만 재개합니다. `/var/lib/cheesetrap-cd`가 있으면 정책 읽기부터
+재개까지 배포 `lock`을 잡으며, 이미 잠겨 있으면 변경 없이 실패합니다. CD 수집기를
+켜기 전에 실제 타이머 경로에 이 버전의 보관 스크립트를 설치하세요. 원본 Compose
+수집기가 소유권 기준이므로 삭제하거나 레이블을 바꾸지 마세요.
 
-Before each deletion, the script atomically increments each sensor's monotonic
-counter in `logs/.retention-loss.json`. The collector reads the receipt and
-persists dated collection-gap incidents with the retention-cleanup cause for unseen counts. The host cannot prove which bytes
-were unread, so every archive deletion is conservatively a possible gap.
-A crash before actual deletion can record a gap without loss. Never delete the
-receipt or reset counters. An invalid receipt prevents collector startup or continued collection.
+삭제 직전에 스크립트는 `logs/.retention-loss.json`의 센서별 단조 증가 카운터를
+원자적으로 올립니다. 수집기는 이 영수증을 읽어 미확인 카운트에 대해 보관 정리 사유의
+날짜별 수집 공백 사건을 DB에 기록합니다. 호스트는 어떤 바이트가 미수집 상태였는지
+증명할 수 없으므로 모든 아카이브 삭제를 보수적으로 잠재적 공백으로 다룹니다. 실제
+삭제 직전 충돌 시 손실 없이 공백이 기록될 수 있습니다. 영수증을 지우거나 카운터를
+초기화하지 마세요. 영수증이 손상되면 수집기 시작과 수집이 중단됩니다.
 
-### Resume after raw-retention failure
+### 원본 보관 실패 후 재개
 
-The manual Compose commands below apply to Compose installations. With a CD
-collector, the Compose stop list does not prove all collectors stopped. Stop
-deployment and retention, hold the same CD lock, and inspect full linked container
-IDs, ownership labels, and running states. Resume only exact IDs recorded as running
-before failure. Do not start the stopped original collector instead. Investigate
-if the record is missing or uncertain.
+아래 수동 Compose 명령은 일반 Compose 설치 기준입니다. CD 수집기 환경에서는 Compose
+중지 목록만으로 모든 수집기가 멈췄는지 증명되지 않으므로 배포와 보관 타이머를 멈추고
+같은 CD 잠금을 잡은 뒤 연결된 전체 컨테이너 ID, 소유권 레이블, 실행 상태를 점검해
+실패 전 실행 중이던 정확한 ID만 재개하세요. 중지된 원본 수집기를 대신 띄우지 말고,
+기록이 없거나 불확실하면 먼저 원인을 조사하세요.
 
-First define the installation paths, `RAW_TIMER`, and `rdc` helper from
-[resume after reboot](install.md#resume-after-reboot) in the same shell.
-Set `RAW_TIMER` to your registered unit name or leave it empty if none is registered.
-The recovery blocks run in subshells so failure leaves the SSH shell open.
-Before registering a timer or running manual cleanup, record running collector
-and sensor services and timer activation. For example, preserve
-`rdc ps --status running --services collector cowrie web` output. Never infer the
-original state from the stopped list after failure. Without a prior record,
-confirm deployment or interruption records before starting anything.
+먼저 같은 셸에서 [재부팅 후 재개](install.md#재부팅-후-재개)의 설치 경로,
+`RAW_TIMER`, `rdc` 헬퍼를 정의합니다. `RAW_TIMER`에는 등록된 유닛 이름을 넣고 없으면
+비워 둡니다. 복구 블록은 실패해도 SSH 셸이 닫히지 않도록 서브셸에서 실행합니다.
+타이머를 등록하거나 수동 정리를 돌리기 전에 실행 중인 수집기·센서 서비스와 타이머
+활성화 상태(예: `rdc ps --status running --services collector cowrie web` 출력)를
+기록해 두세요. 실패 후 중지 목록만 보고 원래 상태를 추측하지 말고, 사전 기록이 없으면
+배포·중단 기록을 먼저 확인하세요.
 
-1. Stop the actual raw timer and confirm any active run has finished. Inspect
-   fixed error classes, Docker state, file ownership and permissions, archive
-   names and counts, and deletion receipts. Never remove `.raw-retention.lock`
-   or bypass the lock.
+1. 실제 원본 타이머를 중지하고 진행 중인 실행이 끝났는지 확인합니다. 고정 오류 범주,
+   Docker 상태, 파일 소유권·권한, 아카이브 이름·개수, 삭제 영수증을 점검하세요.
+   `.raw-retention.lock`을 삭제하거나 잠금을 우회하지 마세요.
 
 ```sh
 # Use the pre-failure record. Exclude services that were already stopped.
@@ -178,14 +160,14 @@ rdc stop collector cowrie web
 )
 ```
 
-2. Fix the established cause while stopped. Never force success by deleting
-   archives, truncating active files, resetting receipts, or clearing gaps.
-   The DB must be reachable so retry can read policy. External installations read
-   policy with the pinned PostgreSQL client on `database_egress`, using the protected
-   migration URL and CA. They do not require a bundled `postgres` container.
-   After excluding another run and fixing the cause, retry. Retry also refreshes the manifest. The explicit refresh
-   below validates paths again before resumption. Stop on any failed command.
-   A successful retry does not start already stopped services. Start only recorded services.
+2. 중지된 상태에서 확인된 원인을 해결합니다. 아카이브 삭제, 활성 파일 자르기, 영수증
+   초기화, 공백 삭제 등으로 강제 성공시키지 마세요. 재시도가 정책을 읽을 수 있도록
+   DB는 도달 가능해야 합니다(외부 PostgreSQL 설치는 번들 `postgres` 컨테이너 없이
+   `database_egress` 위에서 고정 PostgreSQL 클라이언트와 보호된 마이그레이션 URL·CA로
+   정책을 읽습니다). 다른 실행이 없음을 확인하고 원인을 해결한 뒤 재시도하세요. 재시도
+   과정에서 매니페스트가 갱신되며 아래 명시적 갱신 단계가 재개 전 경로를 한 번 더
+   검증합니다. 명령이 하나라도 실패하면 즉시 멈추세요. 재시도가 성공해도 이미 멈춰 있던
+   서비스는 자동으로 켜지지 않으므로 기록된 서비스만 시작합니다.
 
 ```sh
 (
@@ -206,84 +188,78 @@ rdc logs --tail=50 collector cowrie web
 )
 ```
 
-3. If the guard check fails, keep sensors stopped and follow installation guard
-   recovery first. After resumption, send authorized client input and compare raw
-   logs, UI events, sensor observation times, and checkpoints. Preserve deletion
-   receipts and existing gaps. Check originally running services and restart only
-   a previously active timer named by `RAW_TIMER` with
-   `sudo -n systemctl start "$RAW_TIMER"`. Leave an absent or previously inactive timer stopped.
+3. 호스트 가드 점검이 실패하면 센서를 중지한 채 설치 가이드의 가드 복구부터 진행합니다.
+   재개 후 인가된 클라이언트 입력을 보내 원본 로그, UI 이벤트, 센서 관측 시각,
+   체크포인트를 대조하세요. 삭제 영수증과 기존 공백 기록은 유지합니다. 원래 실행
+   중이던 서비스를 확인한 뒤 이전에 활성화되어 있던 타이머만
+   `sudo -n systemctl start "$RAW_TIMER"`로 다시 시작하고, 없었거나 비활성화 상태였던
+   타이머는 중지 상태로 둡니다.
 
-New Cowrie settings disable TTY recording and separate text logs. Diagnostics use
-stdout and Compose's two 5 MiB files. Existing settings are not overwritten.
-Stop the engine, then apply `ttylog=false` and `[output_textlog] enabled=false`.
-The script does not delete old `state/cowrie/lib/cowrie/tty` or unmanaged files.
-Review and archive or remove those separately.
+새 Cowrie 설정은 TTY 녹화와 별도 텍스트 로그를 끄고, 진단은 표준 출력과 Compose의
+5 MiB 파일 2개로 처리합니다. 기존 설정은 덮어쓰지 않습니다. 기존 설치에 적용하려면
+엔진을 중지한 뒤 `ttylog=false`와 `[output_textlog] enabled=false`를 설정하세요.
+스크립트는 오래된 `state/cowrie/lib/cowrie/tty`나 비관리 파일을 지우지 않으므로 별도로
+검토해 보관하거나 삭제해야 합니다.
 
-## Auxiliary logs and capacity planning
+## 보조 로그와 용량 산정
 
-New web settings rotate `/var/tmp/opencanary.log` at 5 MiB with one backup,
-separately from evidence JSONL. `events.jsonl` and its raw policy are unchanged.
-The nominal auxiliary-log total is 10 MiB, but one large diagnostic record or an
-already oversized file can temporarily exceed it. For existing installations,
-stop web and set `logger.kwargs.handlers.file` to
-`class=logging.handlers.RotatingFileHandler`, `maxBytes=5242880`, and `backupCount=1`.
-Restart afterward. Never delete evidence or deletion receipts as part of that change.
+새 웹 센서 설정은 증거 JSONL과 별도로 `/var/tmp/opencanary.log`를 5 MiB 단위로
+로테이션하며 백업 1개를 유지합니다(`events.jsonl`과 원본 정책은 그대로입니다). 보조
+로그 명목 상한은 10 MiB이지만 큰 진단 레코드나 이미 초과한 파일 때문에 일시적으로
+넘을 수 있습니다. 기존 설치에서는 웹 센서를 중지하고 `logger.kwargs.handlers.file`에
+`class=logging.handlers.RotatingFileHandler`, `maxBytes=5242880`, `backupCount=1`을
+설정한 뒤 재시작하세요. 이 작업 중에 증거 파일이나 삭제 영수증을 지우지 마세요.
 
-Retention age is the minimum age for deletion eligibility. Inflow above cleanup
-capacity or protected evidence extends actual retention. `held` and unresolved
-`unknown` records have no automatic expiration, so an unreviewed report backlog
-has no fixed maximum size. Budget each revision's complete evidence and rule
-snapshot, retained WAL, backups, a simultaneous restore DB, temporary files, and
-space for VACUUM reuse. Plan for usage at or below 80% and observe actual creation
-and deletion. The 90% guard does not replace capacity planning.
+보관 기간은 삭제 대상이 되기까지의 최소 기간입니다. 정리 처리량을 넘는 유입이나 보호
+중인 증거가 있으면 실제 보관 기간이 늘어납니다. `held`와 미해결 `unknown` 레코드는
+자동 만료되지 않으므로 검토하지 않은 보고서가 쌓이면 크기에 고정 상한이 없습니다.
+각 리비전의 전체 증거·규칙 스냅샷, 보관 중인 WAL, 백업, 동시 복구 DB, 임시 파일,
+`VACUUM` 재사용 공간까지 모두 예산에 넣고 사용률 80% 이하를 목표로 실제 생성·삭제량을
+관측하세요. 90% 디스크 가드는 용량 산정을 대신하지 못합니다.
 
-## Disk guards and recovery
+## 디스크 가드와 복구
 
-Bundled Compose mounts `/logs` and PostgreSQL data at `/storage/postgres` read-only in
-collector and worker, with `CHEESETRAP_STORAGE_PATHS=/logs:/storage/postgres`.
-Bundled measurement uses statfs capacity and never reads DB file contents. For a
-custom deployment, set actual raw and DB filesystem paths separated by colons.
-A standalone worker without storage paths or a database quota has no automatic
-disk guard. Configure storage measurement in production.
+번들 Compose는 수집기와 워커에 `/logs`와 PostgreSQL 데이터(`/storage/postgres`)를
+읽기 전용으로 마운트하고 `CHEESETRAP_STORAGE_PATHS=/logs:/storage/postgres`를
+설정합니다. 번들 측정은 `statfs` 용량만 확인하며 DB 파일 내용은 읽지 않습니다. 사용자
+정의 배포에서는 실제 원본 로그와 DB 파일시스템 경로를 콜론(`:`)으로 구분해 지정하세요.
+스토리지 경로나 DB 쿼터가 없는 단독 워커에는 자동 디스크 가드가 없으므로 운영 환경에서는
+반드시 스토리지 측정을 구성하세요.
 
-For external PostgreSQL, the override measures `/logs` with statfs and sets
-`CHEESETRAP_DATABASE_QUOTA_GIB` from the install config. The quota must be a positive
-integer GiB value. An explicitly empty quota is invalid and fails closed.
-Each sample queries `pg_database_size(current_database())` under the collector
-or worker role. Database usage is size divided by quota, clamped to
-100%. This budget does not enforce a provider allocation. `pg_database_size`
-excludes WAL and other databases. Leave headroom for WAL, temporary work,
-maintenance, backups, and provider limits. Monitor provider storage separately.
+외부 PostgreSQL에서는 오버라이드가 `/logs`를 `statfs`로 측정하고 설치 설정에서
+`CHEESETRAP_DATABASE_QUOTA_GIB`를 설정합니다. 쿼터는 양의 정수 GiB여야 하며 명시적으로
+비어 있으면 잘못된 값으로 간주해 닫힌 상태(fail-closed)로 중단합니다. 매 샘플마다
+수집기 또는 워커 역할로 `pg_database_size(current_database())`를 조회하고, DB 사용률은
+크기를 쿼터로 나눈 값(최대 100%)으로 계산합니다. 이 예산은 제공자 할당량을 강제하지
+않으며 `pg_database_size`에는 WAL과 다른 DB가 빠지므로 WAL·임시 작업·유지보수·백업·제공자
+제한을 위한 여유를 남기고 제공자 스토리지를 따로 모니터링하세요.
 
-The highest filesystem or database usage controls the guard. Usage of 80% warns.
-At 90%, collector new-file reads and detection, aggregation, draft, and contact jobs pause.
-Retention cleanup continues. Durable jobs remain queued and resume on the next
-poll or retry after recovery. Unmeasurable configured paths, invalid quotas, and
-failed database-size queries also pause work and persist an unavailable sample.
-UI observations older than two minutes show `stale`. Missing observations show
-`unavailable`. Each task measures again immediately before work.
+파일시스템과 DB 중 가장 높은 사용률이 가드를 제어합니다. 80%에서 경고하고, 90%에
+도달하면 수집기의 새 파일 읽기와 탐지·집계·초안·연락처 작업이 일시 중지되며 보관
+정리만 계속 실행됩니다. 내구성 작업은 큐에 남았다가 복구 후 다음 폴링이나 재시도에서
+재개됩니다. 측정 불가능한 경로, 잘못된 쿼터, DB 크기 조회 실패도 작업을 멈추고
+`unavailable` 샘플을 기록합니다. UI는 2분이 지난 관측치를 `stale`, 누락된 관측치를
+`unavailable`로 표시하며 각 작업은 실행 직전에 다시 측정합니다.
 
-The guard records a dated collection-gap incident with the storage-restricted
-cause. Incidents and cumulative gap counts remain permanently. Notes within ten
-minutes of the latest incident extend its range and combine causes; later notes
-start a new incident. Recovery or restart never resets counts or rewrites past
-quality. Sensor state describes current health. A commit without a pending gap
-returns the sensor to active. A draft includes an evidence sensor's incidents only
-when they overlap its report window, including an incident ending at the window
-start but excluding one starting at the window end. An overlapping incident holds
-the draft for `collection_gap`; old incidents alone do not hold later drafts.
-Every raw archive deletion remains a possible gap even if unread loss is unconfirmed.
-Pre-upgrade gap summaries become dated incidents with the legacy cause. Last engine-log time is the server time when the
-last record was read and committed, not the attacker-controlled event timestamp.
-Collector observation time and sensor state appear separately.
-`collection_lag_seconds` is time since the oldest collector observation among active
-sensors. `detection_lag_seconds` is the wait for undetected events. An idle engine
-without new input does not establish collector failure.
+가드가 작동하면 `storage-restricted` 사유의 날짜별 수집 공백 사건을 기록합니다. 사건과
+누적 공백 횟수는 영구 보존됩니다. 직전 사건에서 10분 이내에 들어온 기록은 범위를
+연장하고 사유를 병합하며, 그 이후에는 새 사건을 시작합니다. 복구나 재시작으로 횟수가
+초기화되거나 과거 품질이 바뀌지 않습니다. 센서 상태는 현재 건전성을 나타내며, 보류
+중인 공백 없이 커밋되면 활성 상태로 돌아옵니다. 초안에는 증거 센서의 사건 중 보고서
+윈도우와 겹치는 사건만 포함됩니다(윈도우 시작 시점에 끝나는 사건은 포함, 윈도우 종료
+시점에 시작하는 사건은 제외). 겹치는 사건이 있으면 초안이 `collection_gap`으로 보류되며,
+과거 사건만으로는 이후 초안을 보류하지 않습니다. 모든 원본 아카이브 삭제는 미수집
+손실이 확정되지 않았더라도 잠재적 공백으로 남습니다. 업그레이드 이전의 공백 요약은
+레거시 사유의 날짜별 사건으로 변환됩니다. 마지막 엔진 로그 시각은 공격자가 제어하는
+이벤트 타임스탬프가 아니라 마지막 레코드를 읽어 커밋한 서버 시각입니다. 수집기 관측
+시각과 센서 상태는 따로 표시됩니다. `collection_lag_seconds`는 활성 센서 중 가장
+오래된 수집기 관측으로부터의 경과 시간이고, `detection_lag_seconds`는 미탐지 이벤트의
+대기 시간입니다. 새 입력이 없는 유휴 엔진만으로는 수집기 장애로 판단하지 않습니다.
 
-Status shows queue waiting time, contact lookup failures, draft review, and storage.
-Legacy delivery queues are excluded from pending-work totals.
+상태 화면에는 큐 대기 시간, 연락처 조회 실패, 초안 검토, 스토리지가 표시되며 레거시
+발송 큐는 대기 작업 합계에서 제외됩니다.
 
-## Verify
+## 검증
 
 ```sh
 scripts/test-integration.sh ./internal/retention -run TestRetention
@@ -291,5 +267,5 @@ go test ./internal/observability -count=1
 python3 -m unittest discover -s scripts -p 'test_raw_retention.py'
 ```
 
-Tests use fake time and capacity, small temporary files, and isolated PostgreSQL.
-They do not fill a real disk or connect to production DBs, cloud accounts, or external SMTP.
+이 테스트들은 가상 시간·용량, 작은 임시 파일, 격리된 PostgreSQL을 사용합니다. 실제
+디스크를 채우거나 운영 DB, 클라우드 계정, 외부 SMTP에 연결하지 않습니다.

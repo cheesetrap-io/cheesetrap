@@ -3,7 +3,7 @@
 Applies to the React and TypeScript UI and tests in `web/`. Run commands from the
 repository root. The UI uses React, Vite, plain CSS, Vitest/Testing Library, and
 Playwright. Install with `npm --prefix web ci` and follow `package-lock.json` and
-`.nvmrc`. Use the [app design and token guide](../docs/design-kit.md).
+`.nvmrc`. Keep the existing graphite/gold tokens in `tokens/cheesetrap.json`.
 
 ## Screens and API boundaries
 
