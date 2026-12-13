@@ -232,8 +232,8 @@ func TestReviewFlow(t *testing.T) {
 	if registry.Calls != 2 {
 		t.Fatalf("mock RDAP pipeline calls=%d want2", registry.Calls)
 	}
-	var reportID, original string
-	if err = owner.QueryRow(ctx, "SELECT report_id,row_to_json(r)::text FROM cheesetrap.report_revisions r").Scan(&reportID, &original); err != nil {
+	var reportID, revisionID, original string
+	if err = owner.QueryRow(ctx, "SELECT report_id,revision_id,row_to_json(r)::text FROM cheesetrap.report_revisions r").Scan(&reportID, &revisionID, &original); err != nil {
 		t.Fatal(err)
 	}
 	var storedRules string
@@ -423,7 +423,18 @@ func TestReviewFlow(t *testing.T) {
 	}
 	request("GET", "/api/v1/ips/1.1.1.1", "", "", 200)
 	request("GET", "/api/v1/ips/198.51.100.20", "", "", 400)
-	request("GET", "/api/v1/reports/"+reportID, "", "", 200)
+	var detail struct {
+		api.ReportDraft
+		Revision api.RevisionView `json:"revision"`
+	}
+	if err := json.Unmarshal(request("GET", "/api/v1/reports/"+reportID, "", "", 200), &detail); err != nil {
+		t.Fatal("invalid draft detail", err)
+	}
+	if detail.ReportID != reportID || detail.State != "held" || detail.Version != "1" ||
+		detail.CurrentRevisionID != revisionID || detail.Revision.RevisionID != revisionID ||
+		detail.Subject == "" || detail.Revision.Body == "" || detail.EvidenceCount == "" || detail.EvidenceCount == "0" {
+		t.Fatal("generated draft and evidence are missing from authenticated review")
+	}
 	if os.Getenv("CHEESETRAP_E2E_RUN") == "1" {
 		cmd := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test")
 		cmd.Dir = "../../web"
@@ -453,13 +464,20 @@ func TestReviewFlow(t *testing.T) {
 		if err = owner.QueryRow(ctx, `SELECT jsonb_agg(to_jsonb(e) ORDER BY event_id)::text FROM cheesetrap.report_evidence e WHERE report_id=$1`, archivedID).Scan(&evidenceAfter); err != nil || evidenceAfter != archivedEvidence {
 			t.Fatal("archived evidence changed", err)
 		}
-		if count("SELECT count(*) FROM cheesetrap_river.river_job WHERE kind IN ('deliver_report','smtp_test')") != 0 {
-			t.Fatal("draft flow queued outbound job")
-		}
-		return
+	}
+	// Only the explicitly seeded legacy approval and attempt may exist.
+	var approvals, attempts, smtpTests int
+	if err := owner.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM cheesetrap.approvals),
+		(SELECT count(*) FROM cheesetrap.delivery_attempts),
+		(SELECT count(*) FROM cheesetrap.smtp_tests)`).Scan(&approvals, &attempts, &smtpTests); err != nil {
+		t.Fatal(err)
+	}
+	if approvals != 1 || attempts != 1 || smtpTests != 0 {
+		t.Fatalf("unexpected sending records: approvals=%d attempts=%d smtp_tests=%d", approvals, attempts, smtpTests)
 	}
 	if count("SELECT count(*) FROM cheesetrap_river.river_job WHERE kind NOT IN ('detect_events','seal_window','draft_reports','refresh_contact')") != 0 {
-		t.Fatal("unexpected outbound job")
+		t.Fatal("unexpected River job outside the draft flow")
 	}
-	t.Log("real collector/parser -> detection -> sealing -> RDAP mock transport -> drafts -> authenticated API; no SMTP client or send jobs invoked")
+	t.Log("generated draft and evidence are readable through the API; no new sending records or jobs")
 }

@@ -205,8 +205,13 @@
     },
     {
       "id": "T08",
-      "title": "Stale automatic settings and legacy queued jobs cannot send",
+      "title": "Draft generation records no new sending activity and legacy send jobs stay idle",
       "tests": [
+        {
+          "suite": "integration",
+          "package": "cheesetrap/tests/acceptance",
+          "name": "TestReviewFlow"
+        },
         {
           "suite": "integration",
           "package": "cheesetrap/internal/jobs",
