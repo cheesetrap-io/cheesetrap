@@ -220,3 +220,49 @@ func TestRenderUnknownEventDoesNotInventAnAuthenticationFailure(t *testing.T) {
 		t.Fatal("unknown event mislabeled or evidence text changed", err)
 	}
 }
+
+func TestRenderRepeatedDestinationAfterExcerptLimit(t *testing.T) {
+	var r domain.ReportRevision
+	e := domain.ReportEvidence{Service: "http", DestinationIP: "8.8.8.8", DestinationPort: 8080}
+	for range 1000 {
+		r.Snapshot.Evidence = append(r.Snapshot.Evidence, e)
+	}
+	allocations := func(n int) float64 {
+		short := r
+		short.Snapshot.Evidence = short.Snapshot.Evidence[:n]
+		return testing.AllocsPerRun(5, func() {
+			if _, _, err := Render(short); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if extra := allocations(1000) - allocations(100); extra > 20 {
+		t.Errorf("900 duplicate destinations beyond the excerpt cost %.0f extra allocations", extra)
+	}
+	e.Service = "https"
+	r.Snapshot.Evidence = append(r.Snapshot.Evidence, e)
+	e.DestinationPort = 443
+	r.Snapshot.Evidence = append(r.Snapshot.Evidence, e)
+	e.DestinationIP = "1.1.1.1"
+	r.Snapshot.Evidence = append(r.Snapshot.Evidence, e, r.Snapshot.Evidence[0])
+	_, body, err := Render(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, _, _ := strings.Cut(body, "Evidence records:")
+	for _, ep := range []string{"http 8.8.8.8:8080", "https 8.8.8.8:8080", "https 8.8.8.8:443", "https 1.1.1.1:443"} {
+		if strings.Count(summary, ep) != 1 {
+			t.Errorf("expected one summary entry for %q", ep)
+		}
+	}
+}
+
+func BenchmarkRenderLargeReport(b *testing.B) {
+	r := largeReportMemoryFixture()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := Render(r); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

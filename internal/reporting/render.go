@@ -94,20 +94,33 @@ func Render(r domain.ReportRevision) (string, string, error) {
 	truncated := false
 	summaryTruncated := false
 	endpointBytes := 0
+	// Reuse only the last destination so memory stays bounded even for
+	// high-cardinality streams after the excerpt limit.
+	type destination struct {
+		service, ip string
+		port        int
+	}
+	var last destination
+	var ep string
 	err := r.Snapshot.EachEvidence(func(e domain.ReportEvidence) error {
-		ep := plain(e.Service) + " " + endpoint(e)
-		if !seen[ep] {
-			if endpointBytes+len(ep)+1 <= 256*1024 {
-				endpoints = append(endpoints, ep)
-				seen[ep] = true
-				endpointBytes += len(ep) + 1
-			} else {
-				summaryTruncated = true
+		key := destination{e.Service, e.DestinationIP, e.DestinationPort}
+		if ep == "" || key != last {
+			last = key
+			ep = plain(e.Service) + " " + endpoint(e)
+			if !seen[ep] {
+				if endpointBytes+len(ep)+1 <= 256*1024 {
+					endpoints = append(endpoints, ep)
+					seen[ep] = true
+					endpointBytes += len(ep) + 1
+				} else {
+					summaryTruncated = true
+				}
 			}
 		}
 		// UTF-8 clipping can leave spare bytes without a terminating newline.
 		// Keep collecting endpoints, but never append another record's prefix.
-		if truncated {
+		if truncated || retained >= 50 || excerpts.Len() >= 32*1024 {
+			truncated = true
 			return nil
 		}
 		line := e.ObservedAt.UTC().Format("2006-01-02T15:04:05Z07:00") + " " + plain(e.SourceIP) + " event_id=" + plain(e.EventID) + " -> " + ep + " " + eventDescription(e)
@@ -121,10 +134,6 @@ func Render(r domain.ReportRevision) (string, string, error) {
 			line += " command=" + plain(e.Command)
 		}
 		line += "\n"
-		if retained >= 50 || excerpts.Len() >= 32*1024 {
-			truncated = true
-			return nil
-		}
 		room := 32*1024 - excerpts.Len()
 		if len(line) > room {
 			line = clip(line, room)
