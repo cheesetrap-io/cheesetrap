@@ -265,7 +265,7 @@ def run_batches(batches, env):
                 # A private file avoids pipe backpressure and output interleaving.
                 with tempfile.TemporaryFile(mode='w+') as output:
                     child = subprocess.Popen(
-                        [sys.executable, '-B', str(ROOT / 'scripts/test-integration.py'), *packages, *flags],
+                        [sys.executable, '-B', str(ROOT / 'scripts/test-integration.py'), '--batch', *packages, *flags],
                         cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=output,
                         stderr=subprocess.STDOUT, start_new_session=True)
                     try:
@@ -404,6 +404,17 @@ def main(e2e=False, selection=None):
     discovery_flags = ["-race"] if "-race" in flags else []
     _, discovered = run(["go", "run", "./scripts/list-integration-tests.go"] + discovery_flags + packages)
     integrations = {(test["Package"], test["Test"]) for test in json.loads(discovered)}
+    if selection is not None:
+        # Full batches have only anchored top-level filters. Focused runs and
+        # E2E retain Go's own selector semantics, including subtest paths.
+        for option in ('-run', '-skip'):
+            if option in flags:
+                pattern = re.compile(flags[flags.index(option) + 1])
+                integrations = {(pkg, name) for pkg, name in integrations
+                                if bool(pattern.search(name)) == (option == '-run')}
+        if '-run' not in flags:
+            names = sorted({name for _, name in integrations})
+            flags = [*flags, '-run', '^(' + '|'.join(names) + ')$']
     if not integrations:
         raise RuntimeError("selected packages contain no integration-tagged tests")
     _, context = run(["docker", "context", "show"])
@@ -484,6 +495,8 @@ def main(e2e=False, selection=None):
         passed, failed, skipped, no_tests = test_results(output)
         if not results_succeeded(code, passed, failed, skipped, no_tests, integrations):
             raise RuntimeError("integration failed, skipped, or no discovered integration test executed; see " + str(log.relative_to(ROOT)))
+        if selection is not None and not integrations.issubset(passed):
+            raise RuntimeError("incomplete integration batch; see " + str(log.relative_to(ROOT)))
         print(f"PASS: {sum(test is not None for _, test in passed)} tests; evidence {log.relative_to(ROOT)}", flush=True)
         result = 0
     except BaseException:
@@ -511,7 +524,8 @@ def main(e2e=False, selection=None):
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        batch = arguments(sys.argv[2:]) if sys.argv[1:2] == ['--batch'] else None
+        sys.exit(main(selection=batch))
     except (ValueError, RuntimeError, IntegrationInterrupted, subprocess.TimeoutExpired, OSError, KeyError) as exc:
         # Exception text is fixed by this runner, never include subprocess output.
         message = str(exc) if isinstance(exc, (ValueError, RuntimeError, IntegrationInterrupted)) else "integration runner infrastructure failure"

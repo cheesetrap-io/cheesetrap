@@ -35,10 +35,11 @@ class BatchExecutionTests(unittest.TestCase):
         (self.root / 'scripts').mkdir()
         (self.root / 'scripts/test-integration.py').write_text('''import json, os, pathlib, signal, socket, sys
 root = pathlib.Path(__file__).resolve().parents[1]
-name = sys.argv[1]
+mode, name = sys.argv[1:3]
+if mode != '--batch': sys.exit(2)
 def record(action):
  with (root/'events').open('a') as stream:
-  stream.write(json.dumps([action, name, sys.argv[2:]])+'\\n')
+  stream.write(json.dumps([action, name, sys.argv[3:]])+'\\n')
 record('start')
 if os.environ.get('PROBE_BLOCK'):
  def stop(signum, frame): raise SystemExit(128+signum)
@@ -653,15 +654,22 @@ class E2EEntrypointTests(unittest.TestCase):
 
 
 class OwnedCleanupTests(unittest.TestCase):
-    def exercise(self, cleanup_code, expected_error="failed, skipped", startup_error=None, test_action="skip"):
+    def exercise(self, cleanup_code, expected_error="failed, skipped", startup_error=None, test_action="skip", batch=False):
         commands = []
         def run(command, **kwargs):
             commands.append(command)
             if command[:2] == ["go", "run"] and "list-integration-tests.go" in command[2]:
-                return 0, json.dumps([{"Package": "fixture", "Test": "TestReviewFlow"}])
+                tests = ['TestReviewFlow', 'TestOther'] if batch else ['TestReviewFlow']
+                return 0, json.dumps([{"Package": "fixture", "Test": name} for name in tests])
             if command == ["docker", "context", "show"]: return 0, "local"
             if command[:3] == ["docker", "context", "inspect"]: return 0, '[{"Endpoints":{"docker":{"Host":"unix:///fake.sock"}}}]'
             if command[:2] == ["go", "test"]:
+                if batch:
+                    selector = command[command.index('-run') + 1] if '-run' in command else ''
+                    self.assertNotRegex('TestUnit', selector)
+                    self.assertNotRegex('TestReviewFlowUnit', selector)
+                    self.assertRegex('TestReviewFlow', selector)
+                    self.assertRegex('TestOther', selector)
                 return 0, output({"Action": test_action, "Package": "fixture", "Test": "TestReviewFlow"})
             return 0, ""
         owner = mock.MagicMock()
@@ -676,10 +684,13 @@ class OwnedCleanupTests(unittest.TestCase):
             stdout, stderr = io.StringIO(), io.StringIO()
             with mock.patch.object(RUNNER, "OwnedPostgres", return_value=owner), mock.patch.object(RUNNER, "ROOT", root), mock.patch.object(RUNNER, "run_command", side_effect=run), mock.patch.object(RUNNER.signal, "signal"), mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(sys, "argv", ["runner"]), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                 with self.assertRaisesRegex(RuntimeError, expected_error):
-                    RUNNER.main()
+                    RUNNER.main(selection=(["./fixture"], []) if batch else None)
         self.assertEqual(owner.close.call_count, 1)
         self.assertNotIn("private-cleanup-canary", stdout.getvalue() + stderr.getvalue())
         return stdout.getvalue(), stderr.getvalue()
+
+    def test_batch_excludes_unit_tests_and_rejects_partial_integration_results(self):
+        self.exercise(0, batch=True, test_action="pass", expected_error="incomplete integration batch")
 
     def test_skipped_acceptance_fails_and_cleans_exact_owned_project(self):
         self.exercise(0)
