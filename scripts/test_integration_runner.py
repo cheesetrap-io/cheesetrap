@@ -391,6 +391,18 @@ class ResultsTests(unittest.TestCase):
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, 'inventory is incomplete'):
                 RUNNER.full_suite_batches([p for p in packages if p != missing], [])
 
+    def test_go_discovery_excludes_only_installed_web_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'go.mod').write_bytes((RUNNER.ROOT / 'go.mod').read_bytes())
+            for package in ('web/node_modules/dependency', 'web/future', 'internal/future'):
+                path = root / package
+                path.mkdir(parents=True)
+                (path / 'fixture.go').write_text('package fixture\n')
+            _, listed = RUNNER.run_command(['go', 'list', '-f', '{{.Dir}}', './...'],
+                                            cwd=root, childenv=dict(os.environ, GOPROXY='off'))
+            self.assertCountEqual(listed.splitlines(), [str(root / 'web/future'), str(root / 'internal/future')])
+
     def test_real_discovered_integration_tests_are_selected_exactly_once(self):
         # Discover real source identities independently of the partition. This
         # also covers future packages without adding a package allowlist here.

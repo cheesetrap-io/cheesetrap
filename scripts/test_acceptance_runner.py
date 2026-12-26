@@ -772,6 +772,34 @@ sys.exit(9 if mode=='process-failed' else 0)
                         runner.harness_results(changed, code, 4, root)
                     path.write_text(original)
 
+    def test_go_list_failures_report_only_bounded_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            go = Path(directory) / 'go'
+            for message, reason in (
+                ('pattern ./...: open web/node_modules/private-canary: no such file or directory', 'web_dependency_missing'),
+                ('go.mod requires go >= private-canary', 'toolchain'),
+                ('private-canary: module lookup disabled by GOPROXY=off', 'module'),
+                ('fork/exec private-canary: resource temporarily unavailable', 'resource'),
+                ('error obtaining VCS status: private-canary', 'vcs'),
+                ('private-canary', 'unknown'),
+            ):
+                with self.subTest(reason=reason):
+                    go.write_text(f"#!/bin/sh\necho '{message}' >&2\nexit 17\n")
+                    go.chmod(0o700)
+                    result = subprocess.run([sys.executable, '-B', 'scripts/test_integration_runner.py',
+                        'ResultsTests.test_real_discovered_integration_tests_are_selected_exactly_once'],
+                        cwd=runner.ROOT, env={'PATH': directory}, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertNotIn('private-canary', result.stdout + result.stderr)
+                    summary = runner.public_diagnostics(result.stderr, {})
+                    self.assertIn('integration_subprocess_failed', summary['categories'])
+                    self.assertEqual(summary.get('go_list_failure'), {'returncode': 17, 'reason': reason})
+        killed = runner.public_diagnostics('integration subprocess failed: go list -9 unknown', {})
+        self.assertEqual(killed.get('go_list_failure'), {'returncode': -9, 'reason': 'unknown'})
+        for detail in ('999 unknown', '-999 unknown', '0 unknown', '1 private-canary', '1 unknown private-canary'):
+            output = 'RuntimeError: integration subprocess failed: go list ' + detail
+            self.assertNotIn('go_list_failure', runner.public_diagnostics(output, {}))
+
     def test_public_diagnostics_never_echo_runtime_values(self):
         sources = {'internal/example/check_test.go': 'package example\nfunc TestCheck(t *testing.T) {\n}\n',
                    'scripts/test_fixture.py': 'def test_fixture(self):\n    pass\n',

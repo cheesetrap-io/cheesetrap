@@ -90,6 +90,21 @@ def results_succeeded(code, passed, failed, skipped, no_tests, integrations):
     return not (code or failed or not matched or skipped or empty_integration)
 
 
+def go_list_failure_reason(output):
+    if re.search(r'^pattern \./\.\.\.: open web/node_modules(?:/.*)?: no such file or directory$', output, re.M):
+        return 'web_dependency_missing'
+    if 'requires go >=' in output or 'go: toolchain' in output:
+        return 'toolchain'
+    if 'module lookup disabled' in output or 'missing go.sum entry' in output:
+        return 'module'
+    if 'error obtaining VCS status' in output:
+        return 'vcs'
+    if any(marker in output for marker in ('resource temporarily unavailable', 'cannot allocate memory',
+                                            'no space left on device', 'too many open files')):
+        return 'resource'
+    return 'unknown'
+
+
 def run_command(command, *, childenv, cwd=ROOT, data=None, timeout=90, check=True):
     active = subprocess.Popen(command, cwd=cwd, env=childenv, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
@@ -112,6 +127,8 @@ def run_command(command, *, childenv, cwd=ROOT, data=None, timeout=90, check=Tru
                 active.wait()
     if check and code:
         # Commands and output may include private database error details.
+        if command[:2] == ['go', 'list']:
+            raise RuntimeError(f'integration subprocess failed: go list {code} {go_list_failure_reason(output)}')
         raise RuntimeError("integration subprocess failed")
     return code, output
 
