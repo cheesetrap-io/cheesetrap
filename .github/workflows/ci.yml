@@ -270,6 +270,13 @@ jobs:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -B scripts/ci-scope.py --event "$CI_EVENT" --base "$CI_BASE_SHA" --head "$CI_HEAD_SHA" --fetch-missing
+      - name: Prefetch locked PostgreSQL while Go is being set up
+        if: ${{ github.event_name != 'pull_request' || steps.scope.outputs.scope != 'docs' }}
+        run: |
+          image=$(jq -er '.files["deploy/test.compose.yaml"][0] | select(test("^postgres:[^@]+@sha256:[a-f0-9]{64}$"))' deploy/images.lock.json)
+          # Best effort on this disposable runner. Testcontainers still checks
+          # the pinned image and pulls it itself on a miss.
+          timeout 60s docker pull "$image" </dev/null >"$RUNNER_TEMP/postgres-pull.log" 2>&1 &
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ github.event_name != 'pull_request' || steps.scope.outputs.scope != 'docs' }}
         with:
