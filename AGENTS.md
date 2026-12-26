@@ -46,6 +46,11 @@ across areas. Do not repeat passing checks without new evidence or require full
 acceptance for a small documentation edit. For docs, check paths, commands, and
 content. Follow separate release gates in the release guide.
 
+When CI or delegated work is pending, use completion notifications where
+available. Avoid fixed sleeps and repeated status checks. Continue independent
+work while waiting. If a result is required, verify the final status for the
+requested revision before reporting success.
+
 Lead with the result. Distinguish verified behavior from checks not run and explain
 why. Local tests do not establish real Linux isolation or load capacity. Number
 multiple steps. Finish what you can do yourself. If something remains for the user,

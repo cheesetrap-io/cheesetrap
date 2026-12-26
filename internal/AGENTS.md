@@ -38,6 +38,11 @@ contracts, and E2E tests for user journeys. Do not create a shared DB or Compose
 stack for integration tests. Red requires the intended assertion failure,
 not an environment or compilation failure.
 
+For a fast feedback loop on a Python runner test, select the affected case,
+for example `python3 -B scripts/test_integration_runner.py -k status_gated`.
+Check that the intended test ran without skips. Keep the full regression gate
+after the focused test passes.
+
 For sensor or Python runner changes, select relevant tests and run
 `python3 -B scripts/test-python.py regression`. Follow the [release guide](../docs/operations/release.md)
 for separate image, network, and full automated acceptance checks.
