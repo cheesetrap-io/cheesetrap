@@ -22,6 +22,8 @@ test("unmapped model names require review", async () => {
       cp(new URL("../../api/openapi.json", import.meta.url), specPath),
     ]);
     execFileSync(process.execPath, [script]);
+    const result = await readFile(path.join(web, "src/api/schema.d.ts"), "utf8");
+    assert.doesNotMatch(result, /smtp|SMTP|Delivery|Approval/);
     const spec = JSON.parse(await readFile(specPath, "utf8"));
     spec.components.schemas["UnmappedModel"] = {type:"object", properties:{value:{type:"string"}}};
     await writeFile(specPath, JSON.stringify(spec));

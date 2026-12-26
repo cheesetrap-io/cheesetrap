@@ -50,6 +50,9 @@ describe("dashboard navigation and states", () => {
     expect(
       await screen.findByRole("heading", { name: "개요" }),
     ).toBeInTheDocument();
+    await screen.findByRole("region", { name: "검토 대기 신고" });
+    expect(screen.queryByText("SMTP 접수 완료")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /발송/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("link", { name: "이벤트" })[0]);
     fireEvent.click(await screen.findByRole("link", { name: "192.0.2.10" }));
     expect(

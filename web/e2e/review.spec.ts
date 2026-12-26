@@ -82,6 +82,8 @@ test('captured engine evidence reaches authenticated review and persisted reject
   expect(pendingSchedule).not.toBeNull();
   expect(pendingSchedule!.height).toBeCloseTo(currentSchedule!.height, 0);
   expect(pendingSchedule!.y).toBeCloseTo(currentSchedule!.y, 0);
+  await expect(page.getByText('발송 한도', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /SMTP/ })).toHaveCount(0);
   await page.getByRole('heading', { name: '설정', exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: '../.local/design-review/settings-layout-desktop.png' });
   await page.unroute(settingsRoute);
@@ -235,6 +237,7 @@ test('captured engine evidence reaches authenticated review and persisted reject
   await checkDesign(page, 'report-evidence-open');
   await page.getByRole('button', { name: /^이벤트 #.* 증거 접기$/ }).click();
   await expect(page.getByText('연락처 후보가 여러 개임', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: '승인 및 발송', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 900 });
   await page.getByRole('combobox', { name: /^연락처 후보/ }).selectOption('second@example.test');
   const saveRecipient = page.getByRole('button', { name: '수신자로 저장', exact: true });
