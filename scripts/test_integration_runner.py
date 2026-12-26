@@ -214,6 +214,7 @@ class ResultsTests(unittest.TestCase):
                 status.write_text('FAIL\n' if mode == 'web-failed' else 'PASS\n')
                 status.chmod(0o600)
                 events = []
+                binaries, databases = [], []
                 class Owner:
                     def __init__(self, *args): pass
                     def start(self): events.append('database-start'); return '1' * 64, '5432'
@@ -224,7 +225,13 @@ class ResultsTests(unittest.TestCase):
                     if argv[:3] == ['docker', 'context', 'show']: return 0, 'fixture'
                     if argv[:3] == ['docker', 'context', 'inspect']:
                         return 0, json.dumps([{'Endpoints': {'docker': {'Host': 'unix:///synthetic.sock'}}}])
-                    if argv[:3] == ['go', 'run', './cmd/cheesetrap']:
+                    if argv[:2] == ['go', 'build'] and argv[-1] == './cmd/cheesetrap':
+                        self.assertNotIn('CHEESETRAP_DATABASE_URL', kwargs['childenv'])
+                        binaries.append(argv[argv.index('-o') + 1])
+                        return 0, ''
+                    if argv[-1] == 'migrate':
+                        self.assertEqual(binaries, [argv[0]], 'reuse one private CLI for every database')
+                        databases.append(kwargs['childenv']['CHEESETRAP_DATABASE_URL'].split('/')[-1].split('?')[0])
                         events.append('migrate'); return 0, ''
                     if argv[0] == 'npm':
                         self.assertEqual(argv, ['npm', 'run', 'build'], 'prepared mode must never reinstall')
@@ -250,6 +257,17 @@ class ResultsTests(unittest.TestCase):
                                 RUNNER.main(e2e=True)
                     except ValueError:
                         self.fail('E2E must accept its private web barrier and prepare the owned database first')
+                # Preserve the original migration order and leave upgrade fixtures empty.
+                self.assertEqual(databases, [
+                    'cheesetrap_test', 'cheesetrap_install_test', 'cheesetrap_detection_test',
+                    'cheesetrap_enrichment_test', 'cheesetrap_proof_test', 'cheesetrap_memory_test',
+                    'cheesetrap_policy_test', 'cheesetrap_policy_api_test', 'cheesetrap_eventresult_test',
+                    'cheesetrap_restore_test', 'cheesetrap_capacity_test', 'cheesetrap_retention_test',
+                    'cheesetrap_reporting_test', 'cheesetrap_jobs_test', 'cheesetrap_revision_test',
+                    'cheesetrap_draft_runtime_test', 'cheesetrap_review_test', 'cheesetrap_ruleconfig_test',
+                    'cheesetrap_review_flow_test', 'cheesetrap_automatic_api_test', 'cheesetrap_approval_test',
+                ])
+                self.assertFalse(Path(binaries[0]).parent.exists())
                 self.assertEqual(events[0], 'database-start')
                 self.assertEqual(events[-1], 'cleanup')
                 if mode != 'success': self.assertNotIn('tests', events)
