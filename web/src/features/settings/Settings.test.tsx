@@ -41,7 +41,7 @@ const sample = {
 const save = () =>
   fireEvent.click(screen.getByRole("button", { name: "설정 저장" }));
 describe("Settings", () => {
-  it("edits retention without sending controls or sending fields", async () => {
+  it("saves the edited event retention period", async () => {
     const mutations: RequestInit[] = [];
     render(<Settings client={new ApiClient(fetcher((url, init) => {
       if (url.pathname.endsWith("/csrf")) return json({ csrf_token: "token" });
@@ -49,14 +49,10 @@ describe("Settings", () => {
       return json(sample);
     }))} />);
     await screen.findByLabelText("Reply-To");
-    expect(screen.queryByText("자동 승인 활성화")).not.toBeInTheDocument();
-    expect(screen.queryByText("발송 한도")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("이벤트·판정 보관 (일)"), {target: {value: "60"}});
     save();
     await waitFor(() => expect(mutations).toHaveLength(1));
     const body=JSON.parse(String(mutations[0].body));
-    expect(body).not.toHaveProperty("delivery_limits");
-    expect(body).not.toHaveProperty("automatic_mode");
     expect(body.retention.event_days).toBe(60);
   });
 

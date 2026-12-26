@@ -18,7 +18,6 @@ SCRIPT = ROOT / 'scripts/test-python.py'
 
 class PythonRunnerTests(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(SCRIPT.is_file(), 'shared Python test runner is missing')
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)

@@ -20,8 +20,6 @@ SPEC.loader.exec_module(RUNNER)
 
 class IndependentChecksTests(unittest.TestCase):
     def setUp(self):
-        self.assertTrue(callable(getattr(RUNNER, 'run_independent', None)),
-                        'independent acceptance checks need an owned concurrent runner')
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -40,8 +38,10 @@ with socket.socket(socket.AF_UNIX) as connection:
   (root/(name+'.child')).write_text(str(child.pid))
   def stop(signum,frame): raise SystemExit(128+signum)
   signal.signal(signal.SIGTERM,stop)
-  connection.sendall(name.encode())
-  try: signal.pause()
+  # The parent can cancel as soon as it receives the readiness message.
+  try:
+   connection.sendall(name.encode())
+   signal.pause()
   finally:
    child.terminate(); child.wait(timeout=2)
    (root/(name+'.clean')).touch()

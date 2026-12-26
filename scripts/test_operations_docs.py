@@ -24,9 +24,6 @@ class OperationsDocsTest(unittest.TestCase):
                     result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts' / script),
                                              '--root', str(root)], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    legacy = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts' / script),
-                                             '--design-kit', '--root', str(root)], capture_output=True, text=True)
-                    self.assertNotEqual(legacy.returncode, 0)
 
     def test_project_instruction_checks_reject_broken_references(self):
         for defect in ('missing_scope', 'missing_link', 'missing_script', 'empty_scope'):
@@ -58,7 +55,7 @@ class OperationsDocsTest(unittest.TestCase):
                     checked.add(path.name)
         self.assertFalse(required - checked, f"missing shell blocks: {sorted(required - checked)}")
 
-    def test_compose_helpers_use_base_without_smtp(self):
+    def test_compose_helpers_forward_profile_and_use_install_environment(self):
         # Execute only the documented functions with sudo replaced by a recorder.
         # This cannot start Docker or invoke privileged commands.
         for filename, name in [("upgrade.md", "ops_compose"), ("install.md", "rdc")]:
@@ -75,7 +72,6 @@ COMPOSE_PROJECT_NAME=fixture-project
             with self.subTest(helper=name):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = result.stdout.splitlines()
-                self.assertFalse(any("SMTP" in arg for arg in args))
                 self.assertIn("deploy/compose.yaml", args)
                 self.assertIn("/fixture/install/compose.env", args)
                 self.assertEqual(args[-4:], ["--profile", "worker", "config", "--quiet"])

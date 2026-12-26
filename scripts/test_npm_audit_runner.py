@@ -148,22 +148,6 @@ class NpmAuditGateTests(unittest.TestCase):
         lockfile['packages']['node_modules/not-picomatch'] = {'version': '1.0.0'}
         self.assertEqual(self.evaluate(audit_report, lockfile, [exception()]), [])
 
-    def test_npm_exit_code_must_match_its_report(self):
-        vulnerable = report(vulnerability('picomatch', [advisory('picomatch', PICOMATCH)]))
-        AUDIT.check_exit_code(1, vulnerable)
-        AUDIT.check_exit_code(0, report())
-        for code, audit_report in ((2, vulnerable), (0, vulnerable), (1, report()), (-9, report())):
-            with self.subTest(code=code):
-                with self.assertRaises(ValueError):
-                    AUDIT.check_exit_code(code, audit_report)
-
-    def test_npm_run_with_abnormal_exit_fails_even_with_valid_json(self):
-        completed = subprocess.CompletedProcess([], 2, stdout=json.dumps(report(
-            vulnerability('picomatch', [advisory('picomatch', PICOMATCH)]))))
-        with mock.patch.object(AUDIT.subprocess, 'run', return_value=completed):
-            with self.assertRaises(ValueError):
-                AUDIT.run_npm_audit()
-
     def test_command_line_reads_saved_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -255,20 +239,23 @@ class NpmAuditGateProperties(unittest.TestCase):
         self.check(prop)
 
     def test_exactly_the_exit_code_matching_the_report_is_accepted(self):
-        def prop(rng):
-            audit_report, _, _ = reviewed_dev_only_case(rng)
+        def check_report(audit_report):
             vulnerable = any(entry['severity'] in BLOCKING for entry in audit_report['vulnerabilities'].values())
             accepted = []
-            for code in range(-9, 10):
-                npm = subprocess.CompletedProcess([], code, stdout=json.dumps(audit_report))
-                with mock.patch.object(AUDIT.subprocess, 'run', return_value=npm):
+            output = json.dumps(audit_report)
+            with mock.patch.object(AUDIT.subprocess, 'run') as run:
+                for code in range(-9, 10):
+                    run.return_value = subprocess.CompletedProcess([], code, stdout=output)
                     try:
                         AUDIT.run_npm_audit()
                         accepted.append(code)
                     except ValueError:
                         pass
             self.assertEqual(accepted, [int(vulnerable)])
-        self.check(prop)
+
+        check_report(report())
+        check_report(report(vulnerability('picomatch', [advisory('picomatch', PICOMATCH)])))
+        self.check(lambda rng: check_report(reviewed_dev_only_case(rng)[0]))
 
 if __name__ == '__main__':
     unittest.main()

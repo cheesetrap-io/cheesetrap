@@ -179,8 +179,7 @@ except runner.IntegrationInterrupted:
 
 class ResultsTests(unittest.TestCase):
     def test_web_preparation_status_requires_private_owned_pass_and_rejects_unknown(self):
-        wait = getattr(RUNNER, 'wait_for_web_preparation', None)
-        self.assertTrue(callable(wait), 'DB preparation needs a fail-closed web completion barrier')
+        wait = RUNNER.wait_for_web_preparation
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             status = root / '.local/acceptance/run/web-preparation.status'
@@ -316,7 +315,6 @@ class ResultsTests(unittest.TestCase):
     integration = ("fixture/store", "TestCommitBatch")
 
     def test_ci_shards_preserve_packages_and_unknown_package_fallback(self):
-        self.assertTrue(callable(getattr(RUNNER, 'ci_shards', None)), 'CI needs complete, named integration shards')
         packages = ['./internal/reporting', './internal/jobs', './internal/retention', './internal/store',
                     './internal/api', './internal/new_package', './tests/acceptance']
         shards = RUNNER.ci_shards(packages, ['-race'])
@@ -332,7 +330,6 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(set(p for group, _ in shards.values() for p in group), set(packages))
 
     def test_ci_shard_cli_is_fixed_and_rejects_target_or_flag_overrides(self):
-        self.assertTrue(callable(getattr(RUNNER, 'ci_shard_argument', None)), 'shard selection must fail closed')
         self.assertIsNone(RUNNER.ci_shard_argument(['./...']))
         for name in ('memory', 'jobs', 'retention-recovery', 'retention', 'api', 'other', 'store'):
             self.assertEqual(RUNNER.ci_shard_argument(['--ci-shard', name]), name)
@@ -357,7 +354,6 @@ class ResultsTests(unittest.TestCase):
             RUNNER.ci_shards(packages, [])
 
     def assert_hidden_go_change_fails(self, package_name, shard, test_name='TestHidden'):
-        self.assertTrue(callable(getattr(RUNNER, 'ci_shards', None)), 'unknown packages must enter a CI shard')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'go.mod').write_text('module cheesetrap\n\ngo 1.27.4\n')
@@ -430,7 +426,6 @@ class ResultsTests(unittest.TestCase):
                                       childenv=dict(os.environ))
         discovered = json.loads(output)
         self.assertTrue(discovered, 'coverage proof requires actual integration tests')
-        self.assertTrue(callable(getattr(RUNNER, 'ci_shards', None)), 'CI shard coverage must match discovery')
         for plan in (RUNNER.full_suite_batches(packages, []), RUNNER.ci_shards(packages, []).values()):
             selected = Counter()
             for group, flags in plan:
