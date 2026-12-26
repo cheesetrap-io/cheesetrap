@@ -414,8 +414,13 @@ def public_diagnostics(output, sources):
         ('e2e_infrastructure_failed', 'E2E infrastructure failure'),
         ('missing_dependency', 'ModuleNotFoundError'), ('assertion_failed', 'AssertionError'),
     ) if marker in output}
-    return {'tests': sorted(tests)[:40], 'locations': sorted(locations)[:40],
-            'categories': sorted(categories)}
+    summary = {'tests': sorted(tests)[:40], 'locations': sorted(locations)[:40],
+               'categories': sorted(categories)}
+    failure = re.search(r'^(?:RuntimeError: )?integration subprocess failed: go list (-?[1-9][0-9]{0,2}) '
+                        r'(web_dependency_missing|toolchain|module|vcs|resource|unknown)$', output, re.M)
+    if failure and -127 <= int(failure[1]) <= 255:
+        summary['go_list_failure'] = {'returncode': int(failure[1]), 'reason': failure[2]}
+    return summary
 
 
 def public_integration_timings(output):

@@ -2,6 +2,8 @@ module cheesetrap
 
 go 1.27.5
 
+ignore ./web/node_modules
+
 require (
 	github.com/danielgtaylor/huma/v2 v2.39.1
 	github.com/go-chi/chi/v5 v5.5.0
