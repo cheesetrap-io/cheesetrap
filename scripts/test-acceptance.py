@@ -433,84 +433,85 @@ def public_integration_timings(output):
     return timings
 
 
-def private_test_outputs(logs):
-    """Read only private batch logs confined to the ignored evidence directory."""
-    if not isinstance(logs, list): return
+MEMORY_PHASES = {'child_build', 'payload_fixture', 'payload_detection', 'replay_fixture',
+                 'replay_detection', 'draft_fixture', 'draft', 'draft_assertions',
+                 'revision', 'wide_fixture', 'wide_revision'}
+
+
+def memory_timing(event):
+    if event.get('Package') != 'cheesetrap/internal/reporting' or event.get('Test') != 'TestSecurityAggregateMemory': return None
+    if not isinstance(event.get('Output'), str): return None
+    match = re.search(r'\bMEMORY_TIMING (\{[^\r\n]*\})\s*$', event['Output'])
+    if not match: return None
+    try: row = json.loads(match[1])
+    except (ValueError, RecursionError): return None
+    if not isinstance(row, dict) or not isinstance(row.get('phase'), str) or row['phase'] not in MEMORY_PHASES: return None
+    expected = {'phase', 'elapsed_ms'} | ({'compile_actions'} if row['phase'] == 'child_build' else set())
+    if set(row) != expected: return None
+    if type(row['elapsed_ms']) is not int or not 0 <= row['elapsed_ms'] <= 1200000: return None
+    if 'compile_actions' in row and (type(row['compile_actions']) is not int or not 0 <= row['compile_actions'] <= 10000): return None
+    return row
+
+
+def batch_timings(stream, allowed, include_memory):
+    """Parse both projections together, retaining only allowlisted keys."""
+    packages, phases = {}, {}
+    for line in stream:
+        try: event = json.loads(line)
+        except (ValueError, RecursionError): continue
+        if not isinstance(event, dict): continue
+        if event.get('Action') == 'pass' and 'Test' not in event:
+            package, elapsed = event.get('Package'), event.get('Elapsed')
+            if not isinstance(package, str) or package not in allowed: continue
+            if type(elapsed) not in (int, float) or not 0 <= elapsed <= 1200: continue
+            # Duplicate valid values are ambiguous, even if they agree.
+            packages[package] = None if package in packages else round(elapsed * 1000)
+        elif include_memory and event.get('Action') == 'output':
+            row = memory_timing(event)
+            if row:
+                phase = row['phase']
+                phases[phase] = None if phase in phases else row
+    return packages, phases
+
+
+def public_test_timings(logs, sources, *, include_memory):
+    """Read private batches once and publish only complete, bounded projections."""
+    packages, memory = [], []
+    if not isinstance(logs, list): return packages, memory
+    allowed = set()
+    for name in sources:
+        if re.fullmatch(r'(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.go', name):
+            directory = str(Path(name).parent)
+            allowed.add('cheesetrap' + ('/' + directory if directory != '.' else ''))
     for batch, relative in enumerate(logs[:64], 1):
         if not isinstance(relative, str) or not re.fullmatch(r'\.local/[A-Za-z0-9_./-]+\.jsonl', relative):
             continue
         try:
             path = (ROOT / relative).resolve()
             if not path.is_relative_to((ROOT / '.local').resolve()) or not path.is_file(): continue
-            output = path.read_text(errors='replace')
+            with path.open(errors='replace') as stream:
+                durations, phases = batch_timings(stream, allowed, include_memory)
         except (OSError, RuntimeError):
             continue
-        yield batch, output
-
-
-def public_package_timings(logs, sources):
-    """Project bounded package durations; never expose test names or raw events."""
-    allowed = set()
-    for name in sources:
-        if re.fullmatch(r'(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.go', name):
-            directory = str(Path(name).parent)
-            allowed.add('cheesetrap' + ('/' + directory if directory != '.' else ''))
-    timings = []
-    for batch, output in private_test_outputs(logs):
-        values, ambiguous = {}, set()
-        for line in output.splitlines():
-            try: event = json.loads(line)
-            except (ValueError, RecursionError): continue
-            if not isinstance(event, dict) or event.get('Action') != 'pass' or 'Test' in event: continue
-            package, elapsed = event.get('Package'), event.get('Elapsed')
-            if not isinstance(package, str) or package not in allowed: continue
-            if type(elapsed) not in (int, float) or not 0 <= elapsed <= 1200: continue
-            if package in values: ambiguous.add(package)
-            else: values[package] = round(elapsed * 1000)
-        for package in sorted(values.keys() - ambiguous):
-            timings.append({'batch': batch, 'package': package, 'elapsed_ms': values[package]})
-            if len(timings) == 64: return timings
-    return timings
-
-
-def public_memory_timings(logs):
-    """Expose only fixed memory-test phases and bounded numeric observations."""
-    phases = {'child_build', 'payload_fixture', 'payload_detection', 'replay_fixture',
-              'replay_detection', 'draft_fixture', 'draft', 'draft_assertions',
-              'revision', 'wide_fixture', 'wide_revision'}
-    timings = []
-    for batch, output in private_test_outputs(logs):
-        values, ambiguous = {}, set()
-        for line in output.splitlines():
-            try: event = json.loads(line)
-            except (ValueError, RecursionError): continue
-            if not isinstance(event, dict) or event.get('Action') != 'output': continue
-            if event.get('Package') != 'cheesetrap/internal/reporting' or event.get('Test') != 'TestSecurityAggregateMemory': continue
-            if not isinstance(event.get('Output'), str): continue
-            match = re.search(r'\bMEMORY_TIMING (\{[^\r\n]*\})\s*$', event['Output'])
-            if not match: continue
-            try: row = json.loads(match[1])
-            except (ValueError, RecursionError): continue
-            if not isinstance(row, dict) or not isinstance(row.get('phase'), str) or row['phase'] not in phases: continue
-            expected = {'phase', 'elapsed_ms'} | ({'compile_actions'} if row['phase'] == 'child_build' else set())
-            if set(row) != expected: continue
-            if type(row['elapsed_ms']) is not int or not 0 <= row['elapsed_ms'] <= 1200000: continue
-            if 'compile_actions' in row and (type(row['compile_actions']) is not int or not 0 <= row['compile_actions'] <= 10000): continue
-            phase = row['phase']
-            if phase in values: ambiguous.add(phase)
-            else: values[phase] = row
-        for phase, row in values.items():
-            if phase in ambiguous: continue
-            timings.append({'batch': batch, **row})
-            if len(timings) == 11: return timings
-    return timings
+        for package, elapsed in sorted(durations.items()):
+            if elapsed is not None and len(packages) < 64:
+                packages.append({'batch': batch, 'package': package, 'elapsed_ms': elapsed})
+        for row in phases.values():
+            if row is not None and len(memory) < 11:
+                memory.append({'batch': batch, **row})
+        if len(packages) == 64 and (not include_memory or len(memory) == 11): break
+    return packages, memory
 
 
 def print_public_summary(commands):
     tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
-    sources = {name: (ROOT / name).read_text() for name in tracked
-               if name.endswith(('.go', '.py', '.ts', '.tsx')) and (ROOT / name).is_file()
-               and not (ROOT / name).is_symlink()}
+    paths = [name for name in tracked
+             if name.endswith(('.go', '.py', '.ts', '.tsx')) and (ROOT / name).is_file()
+             and not (ROOT / name).is_symlink()]
+    # Successful timing summaries need tracked paths only. The UI gate
+    # has already marked failed assertions before we project diagnostics.
+    sources = ({name: (ROOT / name).read_text() for name in paths}
+               if any(command['status'] != 'PASS' for command in commands) else {})
     allowed = {'runner-tests', 'web-prepare', 'go', 'vet', 'sql-prepare', 'integration', 'e2e', 'ui', 'ui-build',
                'api-schema', 'api-types', 'api-contract', 'sql-schema', 'generated-clean'}
     for command in commands:
@@ -521,10 +522,8 @@ def print_public_summary(commands):
             timings = public_integration_timings((ROOT / command['log']).read_text(errors='replace'))
             if timings: row['timings'] = timings
         if name in ('integration', 'e2e'):
-            packages = public_package_timings(command.get('test_logs'), sources)
+            packages, memory = public_test_timings(command.get('test_logs'), paths, include_memory=name == 'integration')
             if packages: row['package_timings'] = packages
-        if name == 'integration':
-            memory = public_memory_timings(command.get('test_logs'))
             if memory: row['memory_timings'] = memory
         if name == 'ui':
             _, diagnostics = ui_check(ROOT / command['report'], command.get('returncode'), sources,
@@ -728,7 +727,7 @@ def main():
             code = None
             record['process_status'] = 'start_failed'
         record.update(status='PASS' if code == 0 else 'FAIL', returncode=code)
-        return code, log.read_text(errors='replace') if name != 'ui' and log.exists() else ''
+        return code, log.read_text(errors='replace') if name in ('go', 'e2e') and log.exists() else ''
     if args.component in (None, 'source'):
         # Keep source tests ahead of DB work: overlapping their Go subprocesses
         # prolonged integration on the measured runner. Their flags stay unchanged.
