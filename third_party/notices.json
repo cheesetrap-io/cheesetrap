@@ -2,8 +2,8 @@
   "schema": 1,
   "scope": "Go application runtime closure and integration Testcontainers tooling, Go runtime, browser runtime (including Vite injected helpers) and engine source notices; container OS/Python dependencies retain their upstream package notices. Build/test dependency versions and license declarations are in package-lock.json/go.sum; not all are redistributed in the app binary.",
   "inputs": {
-    "go.mod": "3db34322618aca304efcf1882f448b4bf8cb137661602b8a014794f02c20d099",
-    "go.sum": "657d707c4f1a6b5f71a9a59334989b297c1c9ac0f6bf59aaf87730f6b0471ae1",
+    "go.mod": "6c3cc3a1c4aaada2d95b90c5b110f0eaa478746aa7358036690acd372981edd3",
+    "go.sum": "693e24617a2c0b2f1c627fccf8e4def10d66e915b7f307d8fc2a71f824a171fe",
     "web/package-lock.json": "8129373b1116d2de12a005037cb405360b075236393ac4793b65187a8f2c25f7",
     "sensors/images.lock": "5db9be5a25b2270f17c2a17477d423c69328b1ab1e291d450b417b911e7d6b64"
   },
@@ -38,15 +38,15 @@
     },
     {
       "component": "github.com/jackc/pgx/v5",
-      "version": "v5.11.0",
-      "source": "https://pkg.go.dev/github.com/jackc/pgx/v5@v5.11.0",
+      "version": "v5.14.0",
+      "source": "https://pkg.go.dev/github.com/jackc/pgx/v5@v5.14.0",
       "path": "third_party/licenses/go/github.com_jackc_pgx_v5-LICENSE.txt",
       "sha256": "467f95e074fe23079a5623ed652619682692041b8551da27e3c2ddb9659a1507"
     },
     {
       "component": "github.com/jackc/puddle/v2",
-      "version": "v2.2.3",
-      "source": "https://pkg.go.dev/github.com/jackc/puddle/v2@v2.2.3",
+      "version": "v2.2.4",
+      "source": "https://pkg.go.dev/github.com/jackc/puddle/v2@v2.2.4",
       "path": "third_party/licenses/go/github.com_jackc_puddle_v2-LICENSE.txt",
       "sha256": "2d50e98a4900b4d6457a38d39c1432fdc156fc2f7b365f2e33ec9344acbb0057"
     },
