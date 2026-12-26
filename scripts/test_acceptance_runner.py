@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 import tempfile
 import unittest
@@ -536,7 +537,34 @@ sys.exit(9 if mode=='process-failed' else 0)
                 self.assertNotIn('private-runtime-canary', captured.getvalue())
                 self.assertNotIn('outside.jsonl', captured.getvalue())
             with mock.patch.object(runner, 'ROOT', root):
-                self.assertEqual(len(runner.public_memory_timings(['.local/batch.jsonl'] * 10)), 11)
+                self.assertEqual(len(runner.public_test_timings(['.local/batch.jsonl'] * 10, [], include_memory=True)[1]), 11)
+
+    def test_passing_summary_streams_timings_without_loading_source_or_whole_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.local').mkdir()
+            (root / 'fixture.go').write_text('package main\n//' + 'x' * (2 * 1024 * 1024))
+            log = '.local/batch.jsonl'
+            phase = dict(phase='draft', elapsed_ms=10)
+            events = [dict(Action='pass', Package='cheesetrap', Elapsed=1),
+                      dict(Action='output', Package='cheesetrap/internal/reporting',
+                           Test='TestSecurityAggregateMemory', Output='MEMORY_TIMING ' + json.dumps(phase))]
+            noise = json.dumps(dict(Action='output', Output='x' * 1024)) + '\n'
+            (root / log).write_text(noise * 2048 + '\n'.join(map(json.dumps, events)))
+            captured = io.StringIO()
+            with mock.patch.object(runner, 'ROOT', root), \
+                 mock.patch.object(runner.subprocess, 'check_output', return_value=b'fixture.go\0'), \
+                 contextlib.redirect_stdout(captured):
+                tracemalloc.start()
+                try:
+                    runner.print_public_summary([dict(name='integration', status='PASS', test_logs=[log])])
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+            self.assertLess(peak, 1024 * 1024, 'summary loaded the source or JSONL in full')
+            row = json.loads(captured.getvalue().removeprefix('CI_CHECK '))
+            self.assertEqual(row['package_timings'], [dict(batch=1, package='cheesetrap', elapsed_ms=1000)])
+            self.assertEqual(row['memory_timings'], [dict(batch=1, **phase)])
 
     def test_package_timings_publish_only_source_packages_and_never_change_failure(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -588,16 +616,16 @@ sys.exit(9 if mode=='process-failed' else 0)
             events += [dict(events[0], Elapsed=1), dict(events[1], Elapsed=2)]
             (root / '.local/batch.jsonl').write_text('\n'.join(map(json.dumps, events)))
             with mock.patch.object(runner, 'ROOT', root):
-                rows = runner.public_package_timings(['.local/batch.jsonl'], sources)
+                rows = runner.public_test_timings(['.local/batch.jsonl'], sources, include_memory=False)[0]
                 self.assertEqual(rows, [
                     dict(batch=1, package=f'cheesetrap/internal/p{n:02}', elapsed_ms=0)
                     for n in range(2, 66)
                 ])
                 # A second valid batch cannot grow the public diagnostic unboundedly.
-                self.assertEqual(runner.public_package_timings(
-                    ['.local/batch.jsonl', '.local/batch.jsonl'], sources), rows)
-                self.assertEqual(runner.public_package_timings(None, sources), [])
-                self.assertEqual(runner.public_package_timings(['.local/missing.jsonl'], sources), [])
+                self.assertEqual(runner.public_test_timings(
+                    ['.local/batch.jsonl', '.local/batch.jsonl'], sources, include_memory=False)[0], rows)
+                self.assertEqual(runner.public_test_timings(None, sources, include_memory=False)[0], [])
+                self.assertEqual(runner.public_test_timings(['.local/missing.jsonl'], sources, include_memory=False)[0], [])
 
     def test_aborted_queued_commands_without_logs_still_report_failure(self):
         with tempfile.TemporaryDirectory() as directory:
