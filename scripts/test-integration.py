@@ -458,7 +458,7 @@ def main(e2e=False, selection=None):
             for prefix in ("", "INSTALL_", "DETECTION_", "ENRICHMENT_", "PROOF_", "MEMORY_",
                            "POLICY_", "POLICY_API_", "EVENTRESULT_", "RESTORE_", "CAPACITY_",
                            "RETENTION_", "REPORTING_", "JOBS_", "REVISION_", "DRAFT_RUNTIME_",
-                           "REVIEW_", "RULECONFIG_", "REVIEW_FLOW_", "APPROVAL_"):
+                           "REVIEW_", "RULECONFIG_", "REVIEW_FLOW_", "AUTOMATIC_API_", "APPROVAL_"):
                 url = test_env[f"CHEESETRAP_TEST_{prefix}MIGRATION_URL"]
                 run([binary, "migrate"], childenv=dict(env, CHEESETRAP_DATABASE_URL=url), timeout=180)
         timing("migrations", started)

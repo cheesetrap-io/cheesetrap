@@ -257,9 +257,16 @@ class ResultsTests(unittest.TestCase):
                                 RUNNER.main(e2e=True)
                     except ValueError:
                         self.fail('E2E must accept its private web barrier and prepare the owned database first')
-                self.assertEqual(len(databases), 20)
-                self.assertEqual(len(set(databases)), 20)
-                self.assertNotIn('cheesetrap_migration_test', databases)
+                # Preserve the original migration order and leave upgrade fixtures empty.
+                self.assertEqual(databases, [
+                    'cheesetrap_test', 'cheesetrap_install_test', 'cheesetrap_detection_test',
+                    'cheesetrap_enrichment_test', 'cheesetrap_proof_test', 'cheesetrap_memory_test',
+                    'cheesetrap_policy_test', 'cheesetrap_policy_api_test', 'cheesetrap_eventresult_test',
+                    'cheesetrap_restore_test', 'cheesetrap_capacity_test', 'cheesetrap_retention_test',
+                    'cheesetrap_reporting_test', 'cheesetrap_jobs_test', 'cheesetrap_revision_test',
+                    'cheesetrap_draft_runtime_test', 'cheesetrap_review_test', 'cheesetrap_ruleconfig_test',
+                    'cheesetrap_review_flow_test', 'cheesetrap_automatic_api_test', 'cheesetrap_approval_test',
+                ])
                 self.assertFalse(Path(binaries[0]).parent.exists())
                 self.assertEqual(events[0], 'database-start')
                 self.assertEqual(events[-1], 'cleanup')
