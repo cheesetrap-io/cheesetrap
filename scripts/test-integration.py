@@ -451,16 +451,16 @@ def main(e2e=False, selection=None):
         print("PostgreSQL " + version.strip(), flush=True)
         timing("bootstrap", started)
         started = time.monotonic()
-        migration_env = dict(env, CHEESETRAP_DATABASE_URL=test_env["CHEESETRAP_TEST_MIGRATION_URL"])
-        run(["go", "run", "./cmd/cheesetrap", "migrate"], childenv=migration_env, timeout=180)
-        install_env = dict(env, CHEESETRAP_DATABASE_URL=test_env["CHEESETRAP_TEST_INSTALL_MIGRATION_URL"])
-        run(["go", "run", "./cmd/cheesetrap", "migrate"], childenv=install_env, timeout=180)
-        detection_env = dict(env, CHEESETRAP_DATABASE_URL=test_env["CHEESETRAP_TEST_DETECTION_MIGRATION_URL"])
-        run(["go", "run", "./cmd/cheesetrap", "migrate"], childenv=detection_env, timeout=180)
-        enrichment_env = dict(env, CHEESETRAP_DATABASE_URL=test_env["CHEESETRAP_TEST_ENRICHMENT_MIGRATION_URL"])
-        run(["go", "run", "./cmd/cheesetrap", "migrate"], childenv=enrichment_env, timeout=180)
-        for domain in ("PROOF", "MEMORY", "POLICY", "POLICY_API", "EVENTRESULT", "RESTORE", "CAPACITY", "RETENTION", "REPORTING", "JOBS", "REVISION", "DRAFT_RUNTIME", "REVIEW", "RULECONFIG", "REVIEW_FLOW", "AUTOMATIC_API", "APPROVAL"):
-            run(["go", "run", "./cmd/cheesetrap", "migrate"], childenv=dict(env, CHEESETRAP_DATABASE_URL=test_env[f"CHEESETRAP_TEST_{domain}_MIGRATION_URL"]), timeout=180)
+        # Keep the executable private to this stack and credentials out of the build.
+        with tempfile.TemporaryDirectory(prefix="cheesetrap-migrate-") as directory:
+            binary = str(Path(directory) / "cheesetrap")
+            run(["go", "build", "-o", binary, "./cmd/cheesetrap"], timeout=180)
+            for prefix in ("", "INSTALL_", "DETECTION_", "ENRICHMENT_", "PROOF_", "MEMORY_",
+                           "POLICY_", "POLICY_API_", "EVENTRESULT_", "RESTORE_", "CAPACITY_",
+                           "RETENTION_", "REPORTING_", "JOBS_", "REVISION_", "DRAFT_RUNTIME_",
+                           "REVIEW_", "RULECONFIG_", "REVIEW_FLOW_", "APPROVAL_"):
+                url = test_env[f"CHEESETRAP_TEST_{prefix}MIGRATION_URL"]
+                run([binary, "migrate"], childenv=dict(env, CHEESETRAP_DATABASE_URL=url), timeout=180)
         timing("migrations", started)
         print("Prepared migrated test/acceptance/detection/enrichment/reporting/jobs/revision/draft-runtime databases and separate empty migration-test database", flush=True)
         if e2e:
