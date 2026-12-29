@@ -61,6 +61,7 @@ class LiveTestcontainersTests(unittest.TestCase):
                 self.assertEqual(len(ids.split()), 1)
                 self.assertNotIn(ids.strip(), reapers)
                 reapers.add(ids.strip())
+                self.check_loopback_and_locked_images(database, db, ids.strip())
             self.assertEqual(len(set(databases)), 3)
             sql(owners[0], databases[0], 'CREATE TABLE public.batch_probe (id integer)')
             for index in (1, 2):
@@ -71,11 +72,7 @@ class LiveTestcontainersTests(unittest.TestCase):
                                  'releasing one lease must not clean up another batch')
             release(1)
             self.assertEqual(sql(owners[2], databases[2], 'SELECT 1'), '1')
-        deadline = time.monotonic() + 30
-        for identifier in [*databases, *reapers]:
-            while RUNNER.run_command(self.docker + ['inspect', identifier], childenv=self.env, check=False)[0] == 0:
-                self.assertLess(time.monotonic(), deadline, 'owned container survived lease cleanup')
-                time.sleep(0.1)
+        self.check_cleanup([*databases, *reapers])
 
     def test_sequential_owned_databases_use_distinct_reapers_and_clean_up(self):
         sessions, reapers, owned = set(), set(), []
@@ -101,6 +98,9 @@ class LiveTestcontainersTests(unittest.TestCase):
                 owner.close()
             # Start the next batch immediately, while the previous Ryuk can
             # still be retiring. Waiting here would hide the reuse regression.
+        self.check_cleanup(owned)
+
+    def check_cleanup(self, owned):
         deadline = time.monotonic() + 30
         for identifier in owned:
             while RUNNER.run_command(self.docker + ["inspect", identifier], childenv=self.env, check=False)[0] == 0:
@@ -124,43 +124,22 @@ class LiveTestcontainersTests(unittest.TestCase):
         _, remaining = RUNNER.run_command(self.docker + ["ps", "-aq", "--filter", "name=^/" + project + "$"], childenv=self.env)
         self.assertEqual(remaining.strip(), "", "an unavailable target must not create resources elsewhere")
 
-    def test_owned_containers_use_loopback_and_locked_images(self):
-        env, docker, endpoint = self.env, self.docker, self.endpoint
-        owner = RUNNER.OwnedPostgres(env, endpoint, "cheesetrap-test-" + secrets.token_hex(8), secrets.token_hex(32))
-        owned = []
-        try:
-            database, _ = owner.start()
-            owned.append(database)
-            _, info = RUNNER.run_command(docker + ["inspect", database], childenv=env)
-            db = json.loads(info)[0]
-            session = db["Config"]["Labels"]["org.testcontainers.sessionId"]
-            _, ids = RUNNER.run_command(docker + ["ps", "-q", "--filter", "label=org.testcontainers.ryuk=true",
-                                                     "--filter", "label=org.testcontainers.sessionId=" + session], childenv=env)
-            self.assertEqual(len(ids.split()), 1, "exactly one owned Ryuk is required")
-            reaper = ids.strip()
-            owned.append(reaper)
-            _, info = RUNNER.run_command(docker + ["inspect", reaper], childenv=env)
-            ryuk = json.loads(info)[0]
-            for info in (db, ryuk):
-                bindings = [binding for values in info["NetworkSettings"]["Ports"].values() for binding in (values or [])]
-                self.assertTrue(bindings, "the owned service must have a reachable test port")
-                self.assertEqual({b["HostIp"] for b in bindings}, {"127.0.0.1"}, "all published ports must be IPv4 loopback")
-                self.assertTrue(all(0 < int(b["HostPort"]) < 65536 for b in bindings))
-                configured = [binding for values in info["HostConfig"]["PortBindings"].values() for binding in values]
-                self.assertEqual({b["HostIp"] for b in configured}, {"127.0.0.1"})
-            lock = json.loads((ROOT / "deploy/images.lock.json").read_text())
-            self.assertEqual(ryuk["Config"]["Image"], lock["testcontainers"]["ryuk"])
-            self.assertRegex(ryuk["Config"]["Image"], r"@sha256:[a-f0-9]{64}$")
-            self.assertEqual(db["Config"]["Image"], lock["files"]["deploy/test.compose.yaml"][0])
-            RUNNER.run_command(docker + ["exec", database, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "cheesetrap_test"], childenv=env)
-        finally:
-            owner.close()
-        # The actual Ryuk lease must finish cleanup as well as PostgreSQL.
-        deadline = time.monotonic() + 30
-        for identifier in owned:
-            while RUNNER.run_command(docker + ["inspect", identifier], childenv=env, check=False)[0] == 0:
-                self.assertLess(time.monotonic(), deadline, "owned container survived lease cleanup")
-                time.sleep(0.1)
+    def check_loopback_and_locked_images(self, database, db, reaper):
+        env, docker = self.env, self.docker
+        _, info = RUNNER.run_command(docker + ["inspect", reaper], childenv=env)
+        ryuk = json.loads(info)[0]
+        for info in (db, ryuk):
+            bindings = [binding for values in info["NetworkSettings"]["Ports"].values() for binding in (values or [])]
+            self.assertTrue(bindings, "the owned service must have a reachable test port")
+            self.assertEqual({b["HostIp"] for b in bindings}, {"127.0.0.1"}, "all published ports must be IPv4 loopback")
+            self.assertTrue(all(0 < int(b["HostPort"]) < 65536 for b in bindings))
+            configured = [binding for values in info["HostConfig"]["PortBindings"].values() for binding in values]
+            self.assertEqual({b["HostIp"] for b in configured}, {"127.0.0.1"})
+        lock = json.loads((ROOT / "deploy/images.lock.json").read_text())
+        self.assertEqual(ryuk["Config"]["Image"], lock["testcontainers"]["ryuk"])
+        self.assertRegex(ryuk["Config"]["Image"], r"@sha256:[a-f0-9]{64}$")
+        self.assertEqual(db["Config"]["Image"], lock["files"]["deploy/test.compose.yaml"][0])
+        RUNNER.run_command(docker + ["exec", database, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "cheesetrap_test"], childenv=env)
 
 
 if __name__ == "__main__":

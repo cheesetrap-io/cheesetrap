@@ -234,8 +234,6 @@ sys.exit(int(sys.argv[2]) if database.exists() else 12)
                     identity = (test['file'], test['name'])
                     suites[name].add(identity)
                     identities.append((name, identity))
-        self.assertTrue(callable(getattr(runner, 'evaluate_component', None)),
-                        'component gates must validate their concrete coverage')
         for name in ('source', 'browser', 'integration'):
             rows = runner.evaluate_component(manifest, suites, name)
             self.assertEqual({r['id'] for r in rows}, {r['id'] for r in manifest['requirements']})
@@ -252,7 +250,6 @@ sys.exit(int(sys.argv[2]) if database.exists() else 12)
 
     def test_required_integration_entries_belong_to_one_ci_shard(self):
         manifest = json.loads((runner.ROOT / 'tests/acceptance/coverage.json').read_text())
-        self.assertTrue(callable(getattr(runner, 'integration_shard_for', None)), 'shard requirement ownership must be explicit')
         suites = {'integration': {(t['package'], t['name']) for row in manifest['requirements']
                                   for t in row['tests'] if t['suite'] == 'integration'}}
         self.assertEqual(runner.integration_shard_for(dict(package='cheesetrap/internal/api', name='TestReviewFlow')), 'api')
@@ -857,7 +854,6 @@ sys.exit(9 if mode=='process-failed' else 0)
         return {'schema': 1, 'requirements': [{'id': f'T{i:02}', 'tests': [{'suite': 'go', 'package': 'cheesetrap/example', 'name': f'Test{i}'}], 'linux': []} for i in range(1, 14)]}
 
     def test_checkout_provenance_observes_untracked_and_modified_inputs(self):
-        self.assertTrue(callable(getattr(runner, 'checkout_is_clean', None)), 'checkout provenance recorder missing')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             subprocess.run(['git', 'init', '-q', str(root)], check=True)

@@ -175,8 +175,7 @@ class CITimingTests(unittest.TestCase):
                 self.assertEqual(len({historical, previous, updated}), 3)
 
     def test_workflow_inventory_is_bound_to_immutable_blob_and_supported_literal_matrix(self):
-        parse = getattr(M, 'workflow_shards', None)
-        self.assertTrue(callable(parse), 'native inventory must come from the exact run workflow blob')
+        parse = M.workflow_shards
         for shards in (LEGACY_SHARDS, RECOVERY_SHARDS):
             blob = workflow_blob(shards)
             self.assertEqual(parse(blob, blob['sha']), shards)

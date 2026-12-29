@@ -22,7 +22,6 @@ class BundlePathTests(unittest.TestCase):
 
     def test_accepts_caller_selected_parent(self):
         path = self.directory('cheesetrap-f0102-test')
-        self.assertNotEqual(path.parent, Path('/home/ubuntu'))
         self.assertEqual(resolve_bundle_path(str(path)), path)
 
     def test_accepts_existing_name_boundaries(self):

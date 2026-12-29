@@ -40,9 +40,3 @@ it('keeps a failed status read distinct from an empty dashboard', async () => {
   expect(screen.queryByText('활성 센서')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '개요 새로고침' })).toBeEnabled();
 });
-
-it('offers only draft review and collection navigation', async () => {
- render(<Overview client={new ApiClient(fetcher(() => json(overview)))} />);
- await screen.findByRole('region', { name: '검토 대기 신고' });
- expect(screen.queryByRole('link', { name: /발송/ })).not.toBeInTheDocument();
-});

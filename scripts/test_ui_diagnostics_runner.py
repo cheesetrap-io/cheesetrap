@@ -45,7 +45,6 @@ class UIDiagnosticsTests(unittest.TestCase):
             return runner.ui_check(report, code, self.sources, process_status)
 
     def test_success_and_failed_assertion_have_distinct_safe_diagnostics(self):
-        self.assertTrue(callable(getattr(runner, 'ui_check', None)), 'UI structured diagnostics missing')
         passed, row = self.check(self.document())
         self.assertEqual(passed, {('src/Example.test.tsx', 'suite known test')})
         self.assertEqual(row, {'returncode': 0, 'process_status': 'exited',
